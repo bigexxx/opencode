@@ -21,6 +21,7 @@ import { Mcp } from "../mcp/index.js"
 import { Session } from "../session.js"
 import { PersistentPty } from "../persistent-pty.js"
 import { Provider } from "../provider.js"
+import { ProviderUsage } from "../provider/usage.js"
 import { Reference } from "../reference.js"
 import { Rpc } from "../rpc.js"
 import { AbsolutePath, type DeepMutable } from "../schema.js"
@@ -187,6 +188,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
       },
     },
     provider: {
+      usage: (input) => response(ProviderUsage.read(integration, Provider.ID.make(input.providerID))),
       list: () => response(providers.available()),
       get: (input) =>
         providers

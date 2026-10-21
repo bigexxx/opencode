@@ -109,6 +109,8 @@ import type {
   ModelDefaultOutput,
   GenerateTextInput,
   GenerateTextOutput,
+  ProviderUsageInput,
+  ProviderUsageOutput,
   ProviderListInput,
   ProviderListOutput,
   ProviderGetInput,
@@ -1151,6 +1153,18 @@ export function make(options: ClientOptions) {
         ).then((value) => value.data),
     },
     provider: {
+      usage: (input: ProviderUsageInput, requestOptions?: RequestOptions) =>
+        request<ProviderUsageOutput>(
+          {
+            method: "GET",
+            path: `/api/provider/${encodeURIComponent(input.providerID)}/usage`,
+            query: { location: input["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
       list: (input?: ProviderListInput, requestOptions?: RequestOptions) =>
         request<ProviderListOutput>(
           {

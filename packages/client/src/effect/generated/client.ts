@@ -115,6 +115,8 @@ import type {
   ModelDefaultOutput,
   GenerateTextInput,
   GenerateTextOutput,
+  ProviderUsageInput,
+  ProviderUsageOutput,
   ProviderListInput,
   ProviderListOutput,
   ProviderGetInput,
@@ -862,6 +864,13 @@ const EndpointGenerateText = (raw: RawClient["server.generate"]) => (input: Gene
 
 const adaptGroupGenerate = (raw: RawClient["server.generate"]) => ({ text: EndpointGenerateText(raw) })
 
+const EndpointProviderUsage = (raw: RawClient["server.provider"]) => (input: ProviderUsageInput) =>
+  preserveEffect<ProviderUsageOutput>()(
+    raw["provider.usage"]({ params: { providerID: input["providerID"] }, query: { location: input["location"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
 const EndpointProviderList = (raw: RawClient["server.provider"]) => (input?: ProviderListInput) =>
   preserveEffect<ProviderListOutput>()(
     raw["provider.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -875,6 +884,7 @@ const EndpointProviderGet = (raw: RawClient["server.provider"]) => (input: Provi
   )
 
 const adaptGroupProvider = (raw: RawClient["server.provider"]) => ({
+  usage: EndpointProviderUsage(raw),
   list: EndpointProviderList(raw),
   get: EndpointProviderGet(raw),
 })

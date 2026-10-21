@@ -46,6 +46,7 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       hook: () => Effect.die("unused aisdk.hook"),
     },
     provider: overrides.provider ?? {
+      usage: () => Effect.die("unused provider.usage"),
       list: () => Effect.die("unused provider.list"),
       get: () => Effect.die("unused provider.get"),
       transform: () => Effect.die("unused provider.transform"),
@@ -229,15 +230,18 @@ export function agentHost(agent: Agent.Interface): Plugin.Context["agent"] {
 
 export function providerHost(providers: Provider.Interface): Plugin.Context["provider"] {
   return {
+    usage: () => Effect.die("unused provider.usage"),
     list: () => providers.available().pipe(Effect.map(located)),
     get: (input) =>
-      providers.get(Provider.ID.make(input.providerID)).pipe(
-        Effect.flatMap((provider) =>
-          provider === undefined
-            ? Effect.fail(new Error(`Provider not found: ${input.providerID}`))
-            : Effect.succeed(located(provider)),
+      providers
+        .get(Provider.ID.make(input.providerID))
+        .pipe(
+          Effect.flatMap((provider) =>
+            provider === undefined
+              ? Effect.fail(new Error(`Provider not found: ${input.providerID}`))
+              : Effect.succeed(located(provider)),
+          ),
         ),
-      ),
     reload: providers.reload,
     transform: (callback) =>
       providers.transform((editor) =>
@@ -260,6 +264,7 @@ export function providerHost(providers: Provider.Interface): Plugin.Context["pro
 
 /** Empty catalog for hosts that only need provider lookups to fall back. */
 export const noProviders: Plugin.Context["provider"] = {
+  usage: () => Effect.die("unused provider.usage"),
   list: () => Effect.succeed(located([])),
   get: () => Effect.die("unused provider.get"),
   transform: () => Effect.die("unused provider.transform"),

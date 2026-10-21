@@ -346,6 +346,7 @@ export function fromPromise(plugin: Plugin) {
             reload: () => run(host.model.reload()),
           },
           provider: {
+            usage: adaptApiMethod(ProviderEndpoints["provider.usage"], host.provider.usage),
             list: adaptApiMethod(ProviderEndpoints["provider.list"], host.provider.list),
             get: adaptApiMethod(ProviderEndpoints["provider.get"], host.provider.get),
             transform: transform(host.provider),

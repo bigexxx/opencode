@@ -24,6 +24,19 @@ export const ID = Schema.String.pipe(
 )
 export type ID = typeof ID.Type
 
+export interface UsageWindow extends Schema.Schema.Type<typeof UsageWindow> {}
+export const UsageWindow = Schema.Struct({
+  name: Schema.String,
+  remainingPercent: Schema.Finite,
+  resetsAt: Schema.Finite,
+}).annotate({ identifier: "Provider.UsageWindow" })
+
+export interface Usage extends Schema.Schema.Type<typeof Usage> {}
+export const Usage = Schema.Struct({
+  status: Schema.Literals(["available", "unavailable", "unsupported"]),
+  windows: Schema.Array(UsageWindow),
+}).annotate({ identifier: "Provider.Usage" })
+
 const Updated = ephemeral({ type: "provider.updated", schema: {} })
 export const Event = { Updated, Definitions: inventory(Updated) }
 

@@ -21,6 +21,7 @@ export const registerIntegrationPolicy = Effect.fn(function* (input: {
           ),
       },
       provider: {
+        usage: () => Effect.die("unused provider.usage"),
         list: () => Effect.die("unused provider.list"),
         get: () => Effect.die("unused provider.get"),
         transform: () => Effect.succeed({ dispose: Effect.void }),

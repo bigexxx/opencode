@@ -7,6 +7,22 @@ import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 export const ProviderGroup = HttpApiGroup.make("server.provider")
   .add(
+    HttpApiEndpoint.get("provider.usage", "/api/provider/:providerID/usage", {
+      params: { providerID: Provider.ID },
+      query: LocationQuery,
+      success: Location.response(Provider.Usage),
+      error: ServiceUnavailableError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "provider.usage",
+          summary: "Get subscription usage",
+          description: "Retrieve account-wide subscription allowances and reset times.",
+        }),
+      ),
+  )
+  .add(
     HttpApiEndpoint.get("provider.list", "/api/provider", {
       query: LocationQuery,
       success: Location.response(Schema.Array(Provider.Info)),

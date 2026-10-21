@@ -170,6 +170,8 @@ export type MoneyUSDPerMillionTokens = number
 
 export type GenerateTextResponse = { data: { text: string } }
 
+export type ProviderUsageWindow = { name: string; remainingPercent: number; resetsAt: number }
+
 export type IntegrationID = string
 
 export type IntegrationMethodID = string
@@ -636,6 +638,8 @@ export type ModelCost = {
   output: MoneyUSDPerMillionTokens
   cache: { read: MoneyUSDPerMillionTokens; write: MoneyUSDPerMillionTokens }
 }
+
+export type ProviderUsage = { status: "available" | "unavailable" | "unsupported"; windows: Array<ProviderUsageWindow> }
 
 export type IntegrationCommandMethod = {
   id: IntegrationMethodID
@@ -5743,6 +5747,13 @@ export type GenerateTextInput = {
 }
 
 export type GenerateTextOutput = GenerateTextResponse["data"]
+
+export type ProviderUsageInput = {
+  readonly providerID: { readonly providerID: string }["providerID"]
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type ProviderUsageOutput = { location: LocationPublicRef; data: ProviderUsage }
 
 export type ProviderListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

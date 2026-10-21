@@ -1402,6 +1402,13 @@ export interface GenerateApi<E = never> {
   readonly text: GenerateTextOperation<E>
 }
 
+export type ProviderUsageInput = {
+  readonly providerID: Provider.ID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ProviderUsageOutput = { readonly location: Location.PublicRef; readonly data: Provider.Usage }
+export type ProviderUsageOperation<E = never> = (input: ProviderUsageInput) => Effect.Effect<ProviderUsageOutput, E>
+
 export type ProviderListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type ProviderListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Provider.Info> }
 export type ProviderListOperation<E = never> = (input?: ProviderListInput) => Effect.Effect<ProviderListOutput, E>
@@ -1414,6 +1421,7 @@ export type ProviderGetOutput = { readonly location: Location.PublicRef; readonl
 export type ProviderGetOperation<E = never> = (input: ProviderGetInput) => Effect.Effect<ProviderGetOutput, E>
 
 export interface ProviderApi<E = never> {
+  readonly usage: ProviderUsageOperation<E>
   readonly list: ProviderListOperation<E>
   readonly get: ProviderGetOperation<E>
 }
