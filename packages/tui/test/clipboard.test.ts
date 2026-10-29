@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { pathToFileURL } from "node:url"
 import {
   createClipboard,
   type ClipboardReadOptions,
@@ -9,6 +10,8 @@ import {
   type HostClipboardService,
 } from "@opentui/core"
 import { createClipboardAdapter } from "../src/clipboard"
+import { resolvePastedAttachments } from "../src/component/prompt/local-attachment"
+import { tmpdir } from "./fixture/fixture"
 
 function coreClipboard(options: {
   read?: ClipboardReadResult
@@ -63,7 +66,32 @@ test("adapts OpenTUI image and text reads", async () => {
 
   expect(await image.read()).toEqual({ data: "AAEC/w==", mime: "image/png" })
   expect(await plain.read()).toEqual({ data: text, mime: "text/plain" })
-  expect(requests).toEqual([{ preferredTypes: ["image/png", "text/plain"], selection: "clipboard" }])
+  expect(requests).toEqual([{ preferredTypes: ["image/png", "text/uri-list", "text/plain"], selection: "clipboard" }])
+})
+
+test("macOS copied file URLs become image attachments through the normal paste handler", async () => {
+  await using dir = await tmpdir()
+  const file = `${dir.path}/copied image.jpg`
+  const bytes = new Uint8Array([255, 216, 255, 217])
+  await Bun.write(file, bytes)
+  const clipboard = createClipboardAdapter(
+    coreClipboard({
+      read: {
+        status: "read",
+        representation: { mimeType: "text/uri-list", bytes: new TextEncoder().encode(pathToFileURL(file).href) },
+      },
+    }),
+  )
+  const content = await clipboard.read()
+  expect(content?.mime).toBe("text/plain")
+  expect(await resolvePastedAttachments(content!.data, "darwin")).toEqual([
+    {
+      type: "file",
+      filename: "copied image.jpg",
+      uri: `data:image/jpeg;base64,${Buffer.from(bytes).toString("base64")}`,
+    },
+  ])
+  await clipboard.dispose()
 })
 
 test("uses all available routes but skips the process host remotely", async () => {

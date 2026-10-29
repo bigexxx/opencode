@@ -7,6 +7,7 @@
   "type": "module",
   "packageManager": "bun@1.4.2",
   "scripts": {
+    "build:opentui": "bun script/build-opentui.ts",
     "dev": "bun run --cwd packages/cli src/index.ts",
     "dev:live": "sh -c 'OPENCODE_TUI_CHANNEL=dev OPENCODE_PASSWORD=\"$(opencode service get password)\" exec bun run dev \"$@\" --server \"$(opencode service status)\"' --",
     "dev:vite": "bun run --cwd packages/cli --conditions=browser dev/vite.ts",
@@ -53,9 +54,9 @@
       "@octokit/rest": "22.0.0",
       "@hono/standard-validator": "0.2.0",
       "@hono/zod-validator": "0.4.2",
-      "@opentui/core": "0.5.17",
-      "@opentui/keymap": "0.5.17",
-      "@opentui/solid": "0.5.17",
+      "@opentui/core": "file:.cache/opentui/opentui-core-0.5.17.tgz",
+      "@opentui/keymap": "file:.cache/opentui/opentui-keymap-0.5.17.tgz",
+      "@opentui/solid": "file:.cache/opentui/opentui-solid-0.5.17.tgz",
       "@tanstack/solid-virtual": "3.13.37",
       "@shikijs/stream": "4.4.3",
       "@standard-schema/spec": "1.1.0",
@@ -158,6 +159,7 @@
   ],
   "overrides": {
     "@opentui/core": "catalog:",
+    "@opentui/core-darwin-arm64": "file:.cache/opentui/opentui-core-darwin-arm64-0.5.17.tgz",
     "@opentui/keymap": "catalog:",
     "@opentui/solid": "catalog:",
     "@effect/platform-node-shared": "catalog:",

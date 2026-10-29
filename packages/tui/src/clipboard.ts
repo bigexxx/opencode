@@ -23,7 +23,7 @@ export function createClipboardAdapter(clipboard: CoreClipboardService): OwnedCl
   return {
     async read(): Promise<ClipboardContent | undefined> {
       const result = await clipboard.read({
-        preferredTypes: ["image/png", "text/plain"],
+        preferredTypes: ["image/png", "text/uri-list", "text/plain"],
         selection: "clipboard",
       })
       if (result.status !== "read") {
@@ -41,11 +41,11 @@ export function createClipboardAdapter(clipboard: CoreClipboardService): OwnedCl
           mime: result.representation.mimeType,
         }
       }
-      if (result.representation.mimeType === "text/plain") {
+      if (result.representation.mimeType === "text/plain" || result.representation.mimeType === "text/uri-list") {
         if (result.representation.bytes.length === 0) return undefined
         return {
           data: decodePasteBytes(result.representation.bytes),
-          mime: result.representation.mimeType,
+          mime: "text/plain",
         }
       }
       throw new Error(`Unexpected clipboard MIME type: ${result.representation.mimeType}`)
