@@ -1139,7 +1139,7 @@
   "overrides": {
     "@effect/platform-node-shared": "catalog:",
     "@opentui/core": "catalog:",
-    "@opentui/core-darwin-arm64": "file:.cache/opentui/opentui-core-darwin-arm64-0.5.17.tgz",
+    "@opentui/core-darwin-arm64": "https://github.com/bigexxx/opentui/releases/download/v0.5.17-bigexxx.1/opentui-core-darwin-arm64-0.5.17.tgz",
     "@opentui/keymap": "catalog:",
     "@opentui/solid": "catalog:",
     "@types/bun": "catalog:",
@@ -1163,9 +1163,9 @@
     "@npmcli/arborist": "9.4.0",
     "@octokit/rest": "22.0.0",
     "@openauthjs/openauth": "0.0.0-20250322224806",
-    "@opentui/core": "file:.cache/opentui/opentui-core-0.5.17.tgz",
-    "@opentui/keymap": "file:.cache/opentui/opentui-keymap-0.5.17.tgz",
-    "@opentui/solid": "file:.cache/opentui/opentui-solid-0.5.17.tgz",
+    "@opentui/core": "https://github.com/bigexxx/opentui/releases/download/v0.5.17-bigexxx.1/opentui-core-0.5.17.tgz",
+    "@opentui/keymap": "https://github.com/bigexxx/opentui/releases/download/v0.5.17-bigexxx.1/opentui-keymap-0.5.17.tgz",
+    "@opentui/solid": "https://github.com/bigexxx/opentui/releases/download/v0.5.17-bigexxx.1/opentui-solid-0.5.17.tgz",
     "@pierre/diffs": "1.5.1",
     "@playwright/test": "1.59.1",
     "@sentry/solid": "10.71.0",
@@ -2300,9 +2300,9 @@
 
     "@opentelemetry/semantic-conventions": ["@opentelemetry/semantic-conventions@1.43.0", "", {}, "sha512-eSYWTm620tTk45EKSedaUL8MFYI8hW164hIXsgIHyxu3VobUB3fFCu5t0hQby6OoWRPsG1KkKUG2M5UadiLiVg=="],
 
-    "@opentui/core": ["@opentui/core@.cache/opentui/opentui-core-0.5.17.tgz", { "dependencies": { "bun-ffi-structs": "0.3.1", "diff": "9.0.0", "marked": "17.0.1", "string-width": "7.2.0", "strip-ansi": "7.1.2" }, "optionalDependencies": { "@opentui/core-darwin-arm64": "0.5.17", "@opentui/core-darwin-x64": "0.5.17", "@opentui/core-linux-arm64": "0.5.17", "@opentui/core-linux-arm64-musl": "0.5.17", "@opentui/core-linux-x64": "0.5.17", "@opentui/core-linux-x64-musl": "0.5.17", "@opentui/core-win32-arm64": "0.5.17", "@opentui/core-win32-x64": "0.5.17" }, "peerDependencies": { "web-tree-sitter": "0.25.10" } }, "sha512-mSjjlsTbMNWdOi6PAUNQDTzujTM1TYq0jo7FOkCZKLNiNsFZFLPbOcxUzoCaZil7CQ2MVMMmYoEwuSkap8Xe0g=="],
+    "@opentui/core": ["@opentui/core@https://github.com/bigexxx/opentui/releases/download/v0.5.17-bigexxx.1/opentui-core-0.5.17.tgz", { "dependencies": { "bun-ffi-structs": "0.3.1", "diff": "9.0.0", "marked": "17.0.1", "string-width": "7.2.0", "strip-ansi": "7.1.2" }, "optionalDependencies": { "@opentui/core-darwin-arm64": "0.5.17", "@opentui/core-darwin-x64": "0.5.17", "@opentui/core-linux-arm64": "0.5.17", "@opentui/core-linux-arm64-musl": "0.5.17", "@opentui/core-linux-x64": "0.5.17", "@opentui/core-linux-x64-musl": "0.5.17", "@opentui/core-win32-arm64": "0.5.17", "@opentui/core-win32-x64": "0.5.17" }, "peerDependencies": { "web-tree-sitter": "0.25.10" } }, "sha512-mSjjlsTbMNWdOi6PAUNQDTzujTM1TYq0jo7FOkCZKLNiNsFZFLPbOcxUzoCaZil7CQ2MVMMmYoEwuSkap8Xe0g=="],
 
-    "@opentui/core-darwin-arm64": ["@opentui/core-darwin-arm64@.cache/opentui/opentui-core-darwin-arm64-0.5.17.tgz", {}, "sha512-ITdLaRdyVzCs5K7TUbOrVKyNaTz2U/M+2J8LQ3lxTYre8rggj5AqihGECDTVRaLjv9NipsjLAeUrKL+ci38K4A=="],
+    "@opentui/core-darwin-arm64": ["@opentui/core-darwin-arm64@https://github.com/bigexxx/opentui/releases/download/v0.5.17-bigexxx.1/opentui-core-darwin-arm64-0.5.17.tgz", {}, "sha512-ITdLaRdyVzCs5K7TUbOrVKyNaTz2U/M+2J8LQ3lxTYre8rggj5AqihGECDTVRaLjv9NipsjLAeUrKL+ci38K4A=="],
 
     "@opentui/core-darwin-x64": ["@opentui/core-darwin-x64@0.5.17", "", { "os": "darwin", "cpu": "x64" }, "sha512-6yLbnElIZPxhZSrZSyS4mB5+k0YFlpRO0Q8uX4sLFTmvOy8tIeDPFcTGRQqZQ1Rk938tiAhf7iyAX3P1wL4Liw=="],
 
@@ -2318,9 +2318,9 @@
 
     "@opentui/core-win32-x64": ["@opentui/core-win32-x64@0.5.17", "", { "os": "win32", "cpu": "x64" }, "sha512-etkuzyfclRX9wel4ivCOk90dUdZNtjK7U6vr7ZHmwkZyOik34ec3Gse0B/jyk192Xdx0l50Tl2xgC1h68XRiEQ=="],
 
-    "@opentui/keymap": ["@opentui/keymap@.cache/opentui/opentui-keymap-0.5.17.tgz", { "dependencies": { "@opentui/core": "0.5.17" }, "peerDependencies": { "@opentui/react": "0.5.17", "@opentui/solid": "0.5.17", "react": ">=19.2.0", "solid-js": "1.9.12" }, "optionalPeers": ["@opentui/react", "@opentui/solid", "react", "solid-js"] }, "sha512-R9MRfkR2msr6mzohB+lI6/ogdK0uAMGF3JKQ+bxihoygt+W3ODU+PQsMpaH3q6D/L8xd/LL9sd28wPoKNRFQ7A=="],
+    "@opentui/keymap": ["@opentui/keymap@https://github.com/bigexxx/opentui/releases/download/v0.5.17-bigexxx.1/opentui-keymap-0.5.17.tgz", { "dependencies": { "@opentui/core": "0.5.17" }, "peerDependencies": { "@opentui/react": "0.5.17", "@opentui/solid": "0.5.17", "react": ">=19.2.0", "solid-js": "1.9.12" }, "optionalPeers": ["@opentui/react", "@opentui/solid", "react", "solid-js"] }, "sha512-R9MRfkR2msr6mzohB+lI6/ogdK0uAMGF3JKQ+bxihoygt+W3ODU+PQsMpaH3q6D/L8xd/LL9sd28wPoKNRFQ7A=="],
 
-    "@opentui/solid": ["@opentui/solid@.cache/opentui/opentui-solid-0.5.17.tgz", { "dependencies": { "@babel/core": "7.29.7", "@babel/preset-typescript": "7.27.1", "@opentui/core": "0.5.17", "babel-plugin-module-resolver": "5.0.2", "babel-preset-solid": "1.9.12", "entities": "7.0.1", "s-js": "^0.4.9" }, "peerDependencies": { "solid-js": "1.9.12" } }, "sha512-BtLe6thKQ6w91aEJSeS4Fu6ePhRWbKFQ2iYh5ygZ6B5gelgy2EPmZuSvV/TPuv2fhoAeFreSJNJWKKeDNVZp2A=="],
+    "@opentui/solid": ["@opentui/solid@https://github.com/bigexxx/opentui/releases/download/v0.5.17-bigexxx.1/opentui-solid-0.5.17.tgz", { "dependencies": { "@babel/core": "7.29.7", "@babel/preset-typescript": "7.27.1", "@opentui/core": "0.5.17", "babel-plugin-module-resolver": "5.0.2", "babel-preset-solid": "1.9.12", "entities": "7.0.1", "s-js": "^0.4.9" }, "peerDependencies": { "solid-js": "1.9.12" } }, "sha512-BtLe6thKQ6w91aEJSeS4Fu6ePhRWbKFQ2iYh5ygZ6B5gelgy2EPmZuSvV/TPuv2fhoAeFreSJNJWKKeDNVZp2A=="],
 
     "@opentunnel/client": ["@opentunnel/client@0.4.0", "", { "dependencies": { "@opentunnel/protocol": "0.4.0" }, "peerDependencies": { "effect": "^4.0.0" } }, "sha512-Y6UiO/ouJ/vtdIy4QmCTRY2DPTRpHy2+jR0F6+AKXoD57ozd8W9ZTTP2J1KDqTb7ZfJmRTuqtx1ZR2TnejlZGQ=="],
 
