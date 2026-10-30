@@ -5,6 +5,35 @@ import { ConfigProvider } from "../src/config"
 import { Keymap } from "../src/context/keymap"
 import { createTuiResolvedConfig } from "./fixture/tui-runtime"
 
+test.each(["ц", "w"])("%s completes the close-tab leader shortcut without inserting text", async (key) => {
+  const calls: string[] = []
+  function Harness() {
+    Keymap.createLayer(() => ({
+      commands: [{ id: "session.tab.close", run: () => void calls.push("close") }],
+    }))
+    return <textarea focused />
+  }
+  const app = await testRender(() => (
+    <ConfigProvider config={createTuiResolvedConfig({ keybinds: { leader: "ctrl+x" } })}>
+      <Keymap.Provider>
+        <Harness />
+      </Keymap.Provider>
+    </ConfigProvider>
+  ))
+  try {
+    const editor = app.renderer.currentFocusedEditor
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey(key)
+    expect(calls).toEqual(["close"])
+    expect(editor?.plainText).toBe("")
+    app.mockInput.pressKey("ц")
+    expect(editor?.plainText).toBe("ц")
+    expect(calls).toEqual(["close"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("legacy page key aliases compile as page keys", async () => {
   let read = () => ({ up: "", down: "" })
 

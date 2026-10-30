@@ -87,6 +87,23 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
       return [{ key, displays: context.displays }]
     }),
     registerBaseLayoutFallback(keymap),
+    keymap.appendEventMatchResolver((event, context) => {
+      // Legacy terminal input has no baseCode. Apply the Russian QWERTY fallback
+      // only within a shortcut sequence, never to ordinary text input.
+      if (event.baseCode !== undefined || !keymap.hasPendingSequence()) return
+      const index = "ёйцукенгшщзхъфывапролджэячсмитьбю".indexOf(event.name.toLowerCase())
+      if (index < 0 || event.name.length !== 1) return
+      return [
+        context.resolveKey({
+          name: "`qwertyuiop[]asdfghjkl;'zxcvbnm,."[index],
+          ctrl: event.ctrl,
+          shift: event.shift,
+          meta: event.meta,
+          super: event.super ?? false,
+          hyper: event.hyper || undefined,
+        }),
+      ]
+    }),
     registerEscapeClearsPendingSequence(keymap),
     registerBackspacePopsPendingSequence(keymap),
     registerManagedTextareaLayer(keymap, renderer, {
