@@ -88,6 +88,7 @@ test("macOS copied file URLs become image attachments through the normal paste h
     {
       type: "file",
       filename: "copied image.jpg",
+      path: file,
       uri: `data:image/jpeg;base64,${Buffer.from(bytes).toString("base64")}`,
     },
   ])
@@ -167,4 +168,10 @@ test("rejects only when no clipboard route accepted the write", async () => {
   expect(await fallback.write("hello")).toBeUndefined()
   expect(await clipboard.write("hello").then(undefined, (error) => error)).toBe(failure)
   expect(writes).toEqual([["hello", { destination: "all-available", selection: "clipboard" }]])
+})
+
+test("rejects reads when no clipboard route is supported", async () => {
+  const clipboard = createClipboardAdapter(coreClipboard({ read: { status: "unsupported" } }))
+
+  await expect(clipboard.read()).rejects.toThrow("Clipboard read is not supported on this system")
 })
