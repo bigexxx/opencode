@@ -602,6 +602,79 @@ test("automatic rename refreshes the displayed title before settling, even witho
   }
 })
 
+test.each([
+  { model: { providerID: "fixture", id: "summary-model", variant: "low" }, label: "Summary Model (low)" },
+  { model: { providerID: "other", id: "unlisted" }, label: "other/unlisted" },
+  { model: undefined, label: undefined },
+])("compaction header uses its recorded model: $label", async ({ model, label }) => {
+  await using state = await tmpdir()
+  const session = {
+    id: "ses_compaction_model",
+    title: "Summary model fixture",
+    projectID: "project",
+    location: { directory },
+    agent: "build",
+    model: { providerID: "fixture", id: "main-model" },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 2 },
+  }
+  await using setup = await createAppFixture({
+    width: 80,
+    height: 30,
+    state: state.path,
+    config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } },
+    args: { sessionID: session.id },
+    fetch: (url) => {
+      if (url.pathname === "/api/model")
+        return json({
+          location: session.location,
+          data: [
+            { providerID: "fixture", id: "main-model", name: "Main Model", variants: [] },
+            { providerID: "fixture", id: "summary-model", name: "Summary Model", variants: [] },
+          ],
+        })
+      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+      if (url.pathname === `/api/session/${session.id}/message`)
+        return json({
+          data: [
+            {
+              id: "msg_compaction_model",
+              type: "compaction",
+              time: { created: 1 },
+              status: "completed",
+              reason: "manual",
+              model,
+              summary: "COMPACTION_SUMMARY",
+              recent: "",
+            },
+          ],
+          cursor: {},
+        })
+      if (
+        url.pathname === `/api/session/${session.id}/inbox` ||
+        url.pathname === `/api/session/${session.id}/permission`
+      )
+        return json({ data: [] })
+      return undefined
+    },
+  })
+  await setup.ready
+  const frame = await waitForHighlightedFrame(
+    setup,
+    (frame) => frame.includes("COMPACTION_SUMMARY") && (!label || frame.includes(label)),
+  )
+  const headers = frame.split("\n").filter((line) => line.includes("Compaction"))
+  expect(headers).toHaveLength(2)
+  headers.forEach((header) => {
+    expect(header).not.toContain("Main Model")
+    if (label) expect(header).toContain(label)
+    if (!label) expect(header).not.toContain("Summary Model")
+  })
+  expect(frame.indexOf(headers[0])).toBeLessThan(frame.indexOf("COMPACTION_SUMMARY"))
+  expect(frame.lastIndexOf(headers[1])).toBeGreaterThan(frame.indexOf("COMPACTION_SUMMARY"))
+})
+
 test.each([80, 120])("completes custom Markdown and ordinary fences in a session at width %s", async (width) => {
   await using state = await tmpdir()
   const session = {
@@ -2844,4 +2917,3 @@ test.each([44, 100])(
   },
   15_000,
 )
-

@@ -2175,6 +2175,12 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
   const plugins = usePlugin()
+  const model = createMemo(() => {
+    if (props.message.status !== "completed" || !props.message.model) return
+    const ref = props.message.model
+    const name = ctx.models().find((model) => model.providerID === ref.providerID && model.id === ref.id)?.name
+    return `${name ?? `${ref.providerID}/${ref.id}`}${ref.variant ? ` (${ref.variant})` : ""}`
+  })
   const status = () => props.message.status
   const cancelled = () => props.message.status === "failed" && props.message.error.type === "aborted"
   const text = () =>
@@ -2190,35 +2196,41 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
     if (input + output <= 0) return
     return `${Locale.number(input)} in · ${Locale.number(output)} out`
   }
+  const Header = () => (
+    <box flexDirection="row" alignItems="center">
+      <box border={["top"]} borderColor={color()} flexGrow={1} />
+      <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1}>
+        <Switch>
+          <Match when={status() === "running"}>
+            <Show when={ctx.config.animations ?? true} fallback={<text fg={color()}>⋯</text>}>
+              <spinner frames={SPINNER_FRAMES} interval={80} color={color()} />
+            </Show>
+          </Match>
+          <Match when={status() === "failed" && !cancelled()}>
+            <text fg={color()}>✗</text>
+          </Match>
+        </Switch>
+        <text fg={color()}>
+          {props.message.status === "completed" && props.message.native?.messages
+            ? "Provider compaction"
+            : "Compaction"}
+        </text>
+        <Show when={cancelled()}>
+          <text fg={color()}>· cancelled</text>
+        </Show>
+        <Show when={model()}>
+          <text fg={color()}>· {model()}</text>
+        </Show>
+        <Show when={usage()}>
+          <text fg={color()}>· {usage()}</text>
+        </Show>
+      </box>
+      <box border={["top"]} borderColor={color()} flexGrow={1} />
+    </box>
+  )
   return (
     <box>
-      <box flexDirection="row" alignItems="center">
-        <box border={["top"]} borderColor={color()} flexGrow={1} />
-        <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1}>
-          <Switch>
-            <Match when={status() === "running"}>
-              <Show when={ctx.config.animations ?? true} fallback={<text fg={color()}>⋯</text>}>
-                <spinner frames={SPINNER_FRAMES} interval={80} color={color()} />
-              </Show>
-            </Match>
-            <Match when={status() === "failed" && !cancelled()}>
-              <text fg={color()}>✗</text>
-            </Match>
-          </Switch>
-          <text fg={color()}>
-            {props.message.status === "completed" && props.message.native?.messages
-              ? "Provider compaction"
-              : "Compaction"}
-          </text>
-          <Show when={cancelled()}>
-            <text fg={color()}>· cancelled</text>
-          </Show>
-          <Show when={usage()}>
-            <text fg={color()}>· {usage()}</text>
-          </Show>
-        </box>
-        <box border={["top"]} borderColor={color()} flexGrow={1} />
-      </box>
+      <Header />
       <Show when={content()}>
         <box paddingTop={1} paddingLeft={3}>
           <markdown
@@ -2232,6 +2244,11 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
             fg={theme.markdown.text}
             bg={theme.background.base}
           />
+        </box>
+      </Show>
+      <Show when={status() === "completed" && content()}>
+        <box paddingTop={1}>
+          <Header />
         </box>
       </Show>
     </box>
