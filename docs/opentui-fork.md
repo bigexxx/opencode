@@ -1,9 +1,8 @@
 # OpenTUI fork dependency
 
-OpenCode uses the versioned packages attached to
-[OpenTUI v0.8.1-bigexxx.1](https://github.com/bigexxx/opentui/releases/tag/v0.8.1-bigexxx.1).
-The release points to source commit `26ed9640fde34e9e5c59bd75cf435d51985d3b0e`
-in `bigexxx/opentui`, based on upstream OpenTUI 0.8.1.
+OpenCode uses upstream OpenTUI 0.9.4, with a macOS arm64 native package from
+[OpenTUI v0.9.4-bigexxx.1](https://github.com/bigexxx/opentui/releases/tag/v0.9.4-bigexxx.1).
+That release is based on upstream OpenTUI 0.9.4 and carries the Finder clipboard patch.
 
 ## Installation
 
@@ -14,22 +13,21 @@ bun install --frozen-lockfile
 ```
 
 No sibling OpenTUI checkout, Zig compiler, local package archives, or special
-build step is required. The package catalog downloads `@opentui/core`,
-`@opentui/solid`, and `@opentui/keymap` from explicit release-asset URLs.
-An override selects the matching `@opentui/core-darwin-arm64` artifact.
-`bun.lock` pins the SHA-512 integrity of every archive. The release also includes
+build step is required. The package catalog uses upstream `@opentui/core`,
+`@opentui/solid`, and `@opentui/keymap`. An override selects the fork's
+`@opentui/core-darwin-arm64` archive at an explicit release-asset URL.
+`bun.lock` pins the archive's SHA-512 integrity. The release also includes
 `SHA256SUMS` for independent verification.
 
-The package manifests retain version `0.8.1` for compatibility with existing
-peer dependencies; the fork revision is identified by the release URL and
-integrity hash, not by that manifest version alone. Do not replace these URLs
-with a moving branch, a `latest` URL, or a local `file:` dependency.
+The native package retains version `0.9.4`; the fork revision is identified
+by the release URL and integrity hash. Do not replace the release URL with
+a moving branch, a `latest` URL, or a local `file:` dependency.
 
 ## Scope and provenance
 
 The native fix currently ships for **macOS arm64** only. Other native platforms
-continue to use upstream 0.8.1. The release artifacts were built locally using
-Bun 1.4.4 and Zig 0.17.0; they are not CI-attested builds.
+continue to use upstream 0.9.4. The native archive was built locally with
+Bun 1.4.4 and Zig 0.17.1; it is not CI-attested.
 
 The native code in OpenTUI's `packages/native/src/clipboard/macos-shim.m` and
 `macos.zig` exposes copied local file references as `text/uri-list`. It uses
@@ -40,6 +38,6 @@ pasteboards without changing the user's clipboard.
 
 Before publishing another fork release, check current upstream support, review
 and commit the source changes, build and test the platform artifacts, and use a
-new release tag rather than replacing existing assets. Update the explicit
-URLs and lockfile together. Normal OpenCode builds embed the selected native
+new release tag rather than replacing existing assets. Update the release
+URL and lockfile together. Normal OpenCode builds embed the selected native
 library in the standalone executable.
