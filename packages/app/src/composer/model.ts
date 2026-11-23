@@ -7,7 +7,7 @@ import { Predicate } from "effect"
 import type { ComposerSuggestion } from "./types"
 import { createComposerEditor, type ComposerEditorModel } from "./editor/interaction"
 import { createComposerEditorActions } from "./editor/actions"
-import type { DictationInput } from "./dictation"
+import { createDictation } from "./dictation"
 import { selectionFromLines, type SelectedLineRange, useFile } from "@/workspaces/files/model"
 import { useComments } from "@/composer/comments"
 import { useCommand } from "@/shell/commands/command"
@@ -353,6 +353,8 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   })
 
   const submitView = createMemo(() => composerSubmitView(submission.state()))
+  const dictationReady = createMemo(() => available() && adapter.ready() && !submitView().busy && mode() === "normal")
+  const editID = createMemo(() => options?.queue?.editing())
 
   const commentSendable = () =>
     available() && !adapter.controls().model.loading && submitView().canSubmit && !options?.queue?.undoing()
@@ -509,25 +511,33 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       placeholder,
       dictation:
         platform.platform === "desktop" && platform.os === "macos" && requestMicrophone
-          ? createMemo<DictationInput | undefined>(() => {
-              if (!available() || !adapter.ready() || submitView().busy) return
-              // Remount the recording control when another draft or queue item takes its place.
-              options?.queue?.editing()
+          ? createMemo<ReturnType<typeof createDictation> | undefined>(() => {
+              if (!dictationReady()) return
+              // Own the mic in the draft, not in the toolbar. Only a different edited item replaces it.
+              editID()
               const draft = createComposerEditorActions(prompt.capture().store)
 
-              return {
-                permission: requestMicrophone,
-                transcribe: (audio, signal) =>
-                  serverSDK.api.experimental.voice
-                    .transcribe({ format: "webm", payload: audio }, { signal })
-                    .then((r) => r.text),
-                insert: (text) => {
-                  // Preserve the selection and native undo when the user kept typing while we transcribed.
-                  if (editor && document.activeElement === editor && document.execCommand("insertText", false, text))
-                    return
-                  draft.addText(text)
+              return createDictation(
+                {
+                  permission: requestMicrophone,
+                  transcribe: (audio, signal) =>
+                    serverSDK.api.experimental.voice
+                      .transcribe({ format: "webm", payload: audio }, { signal })
+                      .then((r) => r.text),
+                  insert: (text) => {
+                    // Preserve the selection and native undo when the user kept typing while we transcribed.
+                    if (editor && document.activeElement === editor && document.execCommand("insertText", false, text))
+                      return
+                    draft.addText(text)
+                  },
+                  send: (): boolean => {
+                    if (!controller.canSubmit() || options?.queue?.undoing()) return false
+                    controller.submit()
+                    return true
+                  },
                 },
-              }
+                language,
+              )
             })
           : undefined,
       get agent() {

@@ -8,10 +8,6 @@
 .dictation-controls {
   margin-inline-end: 4px;
 }
-.dictation-controls button {
-  min-block-size: 36px;
-  min-inline-size: 36px;
-}
 /* The recording strip replaces the normal composer toolbar, so the only send button here sends the transcript. */
 [data-component="composer"]
   :has(> [data-slot="composer-actions"] .dictation-controls[data-active])

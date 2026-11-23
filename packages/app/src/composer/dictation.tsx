@@ -1,5 +1,4 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
-import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Loader } from "@opencode/ui/loader"
@@ -13,13 +12,12 @@ export interface DictationInput {
   permission: () => Promise<boolean>
   transcribe: (audio: Blob, signal: AbortSignal) => Promise<string>
   insert: (text: string) => void
+  send: () => boolean
 }
 
-export function ComposerDictation(props: { input: DictationInput; onSend: () => boolean }) {
-  const language = useLanguage()
+export function createDictation(input: DictationInput, language: Pick<ReturnType<typeof useLanguage>, "t">) {
   const [state, setState] = createSignal<DictationState>({ type: "idle" })
-  let trigger!: HTMLButtonElement
-  let controls!: HTMLDivElement
+  const [started, setStarted] = createSignal(0)
 
   const dispatch = (event: Parameters<typeof transitionDictation<MediaStream>>[1]) =>
     setState((current) => transitionDictation(current, event))
@@ -27,7 +25,6 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
   function settle(attempt: AbortController, error?: string) {
     if (attempt.signal.aborted) return
 
-    if (controls.contains(document.activeElement)) trigger.focus({ preventScroll: true })
     dispatch({ type: "settle", attempt })
     attempt.abort()
 
@@ -47,7 +44,6 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
 
     if (current.type !== "recording") return
 
-    if (controls.contains(document.activeElement)) trigger.focus({ preventScroll: true })
     dispatch({ type: "finish", attempt: current.attempt, send })
     current.stop()
   }
@@ -69,7 +65,7 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
     const pending = timeout(60_000, micError)
 
     try {
-      if (!(await props.input.permission())) return micError()
+      if (!(await input.permission())) return micError()
       signal.throwIfAborted()
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const release = () => stream.getTracks().forEach((track) => track.stop())
@@ -96,21 +92,22 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
         if (!audio.size) return settle(attempt, language.t("dictation.empty"))
 
         try {
-          const text = await props.input.transcribe(audio, signal)
+          const text = await input.transcribe(audio, signal)
 
           if (signal.aborted) return
 
           if (!text) return settle(attempt, language.t("dictation.empty"))
-          props.input.insert(text)
+          input.insert(text)
           settle(attempt)
 
-          if (current.send && !props.onSend()) showToast({ title: language.t("dictation.saved") })
+          if (current.send && !input.send()) showToast({ title: language.t("dictation.saved") })
         } catch (cause) {
           settle(attempt, formatServerError(cause, language.t, language.t("dictation.failed")))
         }
       }
 
       recorder.start()
+      setStarted(performance.now())
       // Bound the size and duration; a five-minute Opus clip is well below the server's 8 MiB limit.
       const limit = timeout(300_000, finish)
       dispatch({
@@ -129,6 +126,20 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
     }
   }
 
+  return { state, started, start, finish, cancel }
+}
+
+export function ComposerDictation(props: { input: ReturnType<typeof createDictation>; focusDraft: () => void }) {
+  const language = useLanguage()
+  const state = props.input.state
+  let trigger!: HTMLButtonElement
+  let controls!: HTMLDivElement
+
+  function finish(send = false) {
+    if (controls.contains(document.activeElement)) trigger.focus({ preventScroll: true })
+    props.input.finish(send)
+  }
+
   const label = () => language.t(`dictation.${state().type}`)
 
   const stream = () => {
@@ -140,7 +151,7 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
   return (
     <div ref={controls} class="dictation-controls" data-active={state().type !== "idle" ? "" : undefined}>
       <Show when={stream()} keyed>
-        {(stream) => <RecordingMeter stream={stream} />}
+        {(stream) => <RecordingMeter stream={stream} started={props.input.started()} />}
       </Show>
       <IconButton
         ref={trigger}
@@ -152,7 +163,12 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
         aria-pressed={state().type === "recording"}
         aria-disabled={state().type === "starting" || state().type === "transcribing"}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => (state().type === "recording" ? finish() : void start())}
+        onClick={() => {
+          if (state().type === "recording") return finish()
+          if (state().type !== "idle") return
+          props.focusDraft()
+          void props.input.start()
+        }}
         icon={
           <Show
             when={state().type === "starting" || state().type === "transcribing"}
@@ -163,15 +179,17 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
         }
       />
       <Show when={state().type === "recording"}>
-        <Button
+        <IconButton
+          type="button"
           size="large"
           variant="submit"
-          icon="arrow-up"
+          icon={<Icon name="arrow-up" />}
+          title={language.t("ui.promptInput.send")}
+          aria-label={language.t("ui.promptInput.send")}
+          aria-keyshortcuts="Enter"
           onMouseDown={(event: MouseEvent) => event.preventDefault()}
           onClick={() => finish(true)}
-        >
-          {language.t("ui.promptInput.send")}
-        </Button>
+        />
       </Show>
       <Show when={state().type !== "idle"}>
         <Show when={state().type !== "recording"}>
@@ -186,7 +204,10 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
           aria-label={language.t("common.cancel")}
           title={language.t("common.cancel")}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={cancel}
+          onClick={() => {
+            if (controls.contains(document.activeElement)) trigger.focus({ preventScroll: true })
+            props.input.cancel()
+          }}
           icon={<Icon name="close" />}
         />
       </Show>
@@ -194,14 +215,14 @@ export function ComposerDictation(props: { input: DictationInput; onSend: () => 
   )
 }
 
-function RecordingMeter(props: { stream: MediaStream }) {
+function RecordingMeter(props: { stream: MediaStream; started: number }) {
   const language = useLanguage()
-  const [seconds, setSeconds] = createSignal(0)
+  const elapsed = () => Math.floor((performance.now() - props.started) / 1000)
+  const [seconds, setSeconds] = createSignal(elapsed())
   let graph!: SVGSVGElement
 
   onMount(() => {
-    const started = performance.now()
-    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - started) / 1000)), 250)
+    const timer = window.setInterval(() => setSeconds(elapsed()), 250)
     onCleanup(() => clearInterval(timer))
     // Only tap the live input; never connect the microphone to the speakers.
     const context = new AudioContext()

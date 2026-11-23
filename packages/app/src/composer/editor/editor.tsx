@@ -367,6 +367,19 @@ export function ComposerEditor(props: ComposerEditorProps) {
                 // Cmd+Return sends there.
                 if (touch() && event.key === "Enter" && !event.metaKey && !event.ctrlKey) return
 
+                if (
+                  event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 &&
+                  !event.defaultPrevented
+                ) {
+                  const dictation = view.dictation?.()
+                  if (dictation && dictation.state().type !== "idle") {
+                    // Never send the existing draft ahead of its pending transcript.
+                    event.preventDefault()
+                    if (!event.repeat) dictation.finish(true)
+                    return
+                  }
+                }
+
                 // Capture the opening footprint before the controller applies its first history preview.
                 const height =
                   !isComposerPopoverOpen(state) && event.shiftKey && event.key === "ArrowUp"
@@ -533,17 +546,9 @@ export function ComposerEditor(props: ComposerEditorProps) {
             <div data-slot="composer-actions" class="flex shrink-0 items-center">
               <Show when={mode() === "normal"}>
                 <Show when={!props.disabled && !props.readOnly && view.dictation?.()} keyed>
-                  {(input) => (
-                    <ComposerDictation
-                      input={input}
-                      onSend={() => {
-                        if (!props.controller.canSubmit()) return false
-                        props.controller.submit()
-
-                        return true
-                      }}
-                    />
-                  )}
+                  {(input) => <ComposerDictation input={input} focusDraft={() => {
+                    if (document.activeElement !== editor) props.controller.restoreFocus()
+                  }} />}
                 </Show>
                 <ComposerEditorAlternateDelivery
                   controller={props.controller}
