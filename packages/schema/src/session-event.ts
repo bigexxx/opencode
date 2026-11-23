@@ -342,6 +342,7 @@ export namespace Step {
       snapshot: Snapshot.ID.pipe(optional),
       /** Request dispatch time, before waiting for provider output. */
       started: NonNegativeInt,
+      contextEstimate: SessionMessage.ContextEstimate.pipe(optional),
     },
   })
   export type Started = typeof Started.Type

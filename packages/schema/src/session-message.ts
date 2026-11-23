@@ -7,7 +7,7 @@ import { Location } from "./location.js"
 import { Model } from "./model.js"
 import { Project } from "./project.js"
 import { Attachment, Prompt } from "./prompt.js"
-import { DateTimeUtcFromMillis, PositiveInt, RelativePath, statics } from "./schema.js"
+import { DateTimeUtcFromMillis, NonNegativeInt, PositiveInt, RelativePath, statics } from "./schema.js"
 import { ascending } from "./identifier.js"
 import { Shell as ShellSchema } from "./shell.js"
 import { FinishReason } from "./llm.js"
@@ -220,6 +220,13 @@ export const AssistantRetry = Schema.Struct({
 }).annotate({ identifier: "Session.Message.Assistant.Retry" })
 
 export interface Assistant extends Schema.Schema.Type<typeof Assistant> {}
+export const ContextEstimate = Schema.Array(Schema.Struct({
+  category: Schema.Literals(["agent", "instructions", "system", "tools", "skills", "user", "assistant", "results", "media"]),
+  name: Schema.String.pipe(optional),
+  tokens: NonNegativeInt,
+})).annotate({ identifier: "Session.Message.ContextEstimate" })
+export type ContextEstimate = typeof ContextEstimate.Type
+
 export const Assistant = Schema.Struct({
   ...Base,
   type: Schema.tag("assistant"),
@@ -238,6 +245,7 @@ export const Assistant = Schema.Struct({
   native: Native.pipe(optional),
   cost: Money.USD.pipe(optional),
   tokens: TokenUsage.Info.pipe(optional),
+  contextEstimate: ContextEstimate.pipe(optional),
   error: SessionError.Error.pipe(optional),
   retry: AssistantRetry.pipe(optional),
   time: Schema.Struct({

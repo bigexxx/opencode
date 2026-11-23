@@ -4256,6 +4256,10 @@ describe("SessionRunnerLLM", () => {
       Expected.assistant({ finish: "stop" }, [Expected.text("Done")]),
     ])
     const assistant = requireAssistant(context)
+    const estimates = context.flatMap((message) => message.type === "assistant" ? [message.contextEstimate] : [])
+    // A tool's output occupies model input only on the following step, not the step that produced it.
+    expect(estimates[0]?.some((row) => row.category === "results")).toBe(false)
+    expect(estimates[1]).toContainEqual({ category: "results", name: "echo", tokens: 1 })
     expect(yield* recordedStepSettlementTypes(sessionID, assistant.id)).toEqual([
       "session.step.started.1",
       "session.tool.called.1",

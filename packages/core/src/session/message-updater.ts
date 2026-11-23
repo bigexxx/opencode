@@ -224,6 +224,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
             yield* adapter.updateAssistant(
               produce(existing, (draft) => {
                 draft.agent = event.data.agent
+                draft.contextEstimate = castDraft(event.data.contextEstimate)
                 draft.model = castDraft(event.data.model)
                 draft.retry = undefined
                 draft.error = undefined
@@ -255,6 +256,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               agent: event.data.agent,
               model: event.data.model,
               metadata: event.metadata,
+              contextEstimate: event.data.contextEstimate,
               time: { created: DateTime.makeUnsafe(event.data.started) },
               content: [],
               snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,

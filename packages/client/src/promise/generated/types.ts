@@ -123,6 +123,12 @@ export type SessionStructuredError = {
   retryAfterMs?: number
 }
 
+export type SessionMessageContextEstimate = Array<{
+  category: "agent" | "instructions" | "system" | "tools" | "skills" | "user" | "assistant" | "results" | "media"
+  name?: string
+  tokens: number
+}>
+
 export type SessionInterruptResponse = { interrupted: boolean }
 
 export type FormID = string
@@ -1486,6 +1492,7 @@ export type SessionStepStarted = {
     model: ModelRef
     snapshot?: SnapshotID
     started: number
+    contextEstimate?: SessionMessageContextEstimate
   }
 }
 
@@ -2836,6 +2843,7 @@ export type SessionMessageAssistant = {
   native?: SessionMessageNative
   cost?: MoneyUSD
   tokens?: TokenUsageInfo
+  contextEstimate?: SessionMessageContextEstimate
   error?: SessionStructuredError
   retry?: SessionMessageAssistantRetry
 }

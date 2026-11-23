@@ -1080,6 +1080,7 @@ export function createData(config: CreateDataInput) {
           const existing = position === undefined ? undefined : draft[position]
           if (existing?.type === "assistant") {
             existing.agent = event.data.agent
+            existing.contextEstimate = event.data.contextEstimate
             existing.model = event.data.model
             existing.retry = undefined
             existing.error = undefined
@@ -1104,6 +1105,7 @@ export function createData(config: CreateDataInput) {
             agent: event.data.agent,
             model: event.data.model,
             metadata: event.metadata,
+            contextEstimate: event.data.contextEstimate,
             content: [],
             snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
             time: { created: event.data.started },

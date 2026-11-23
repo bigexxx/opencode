@@ -1,4 +1,17 @@
 export default {
+  "breakdown.title": "Input context breakdown",
+  "breakdown.estimate":
+    "≈ {{tokens}} input tokens. Shares are estimates of the last measured step, not percentages of the model limit.",
+  "breakdown.unavailable": "No input breakdown was recorded for this step.",
+  "breakdown.agent": "Agent prompt",
+  "breakdown.instructions": "Instruction files",
+  "breakdown.system": "Other system instructions",
+  "breakdown.tools": "Tool definitions and MCP",
+  "breakdown.skills": "Skills (listings and loaded content)",
+  "breakdown.user": "User input and history",
+  "breakdown.assistant": "Assistant history and tool calls",
+  "breakdown.results": "Tool results",
+  "breakdown.media": "Media",
   "tab.title": "Context",
   "mobile.title": "Usage",
   "usage.tokens": "Tokens",
