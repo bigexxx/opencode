@@ -342,13 +342,18 @@ export function createTimelineVirtualizer(input: Input) {
         dispatchCold(CHECK_REQUESTED)
       }
 
-      return observeElementOffsetReconnectAware(instance, reportOffset, () => {
-        if (!active()) return
-        virtualContent?.querySelectorAll<HTMLDivElement>("[data-index]").forEach(virtualizer.measureElement)
+      return observeElementOffsetReconnectAware(
+        instance,
+        reportOffset,
+        () => {
+          if (!active()) return
+          virtualContent?.querySelectorAll<HTMLDivElement>("[data-index]").forEach(virtualizer.measureElement)
 
-        if (input.follow.following()) virtualizer.scrollToEnd()
-        dispatchCold(CHECK_REQUESTED)
-      })
+          if (input.follow.following()) virtualizer.scrollToEnd()
+          dispatchCold(CHECK_REQUESTED)
+        },
+        () => active() && input.follow.peek().type === "detached",
+      )
     },
     initialOffset: () => (input.follow.following() ? Number.MAX_SAFE_INTEGER : 0),
     initialMeasurementsCache: initialMeasurements,

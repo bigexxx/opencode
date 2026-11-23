@@ -12,18 +12,23 @@ export function observeElementOffsetReconnectAware<TScrollElement extends Elemen
   instance: Virtualizer<TScrollElement, TItemElement>,
   callback: (offset: number, isScrolling: boolean) => void,
   onReconnect?: () => void,
+  preserveReadingPosition?: () => boolean,
 ) {
   const element = instance.scrollElement
   let state = createReconnectState(!!element?.isConnected)
   let frame: number | undefined
+  let readingTop: number | undefined
 
   // TanStack resets isScrolling on a timer that reports the offset of the last scroll event. A virtualizer
   // write since then (prepend anchoring, size compensation) may not have dispatched its scroll event yet, and
   // compensating from that stale offset would undo the write, so a settled scroll reads the live scrollTop
   // (vertical only, like the reconnect check below).
   const deliver = (offset: number, isScrolling: boolean) => {
-    if (!isReconnectObserverActive(state)) return
-    callback(isScrolling || !element?.isConnected ? offset : element.scrollTop, isScrolling)
+    if (!isReconnectObserverActive(state) || !element?.isConnected) return
+    const top = isScrolling ? offset : element.scrollTop
+
+    if (preserveReadingPosition?.()) readingTop = top
+    callback(top, isScrolling)
   }
 
   const cleanupOffset = observeElementOffset(instance, deliver)
@@ -43,7 +48,13 @@ export function observeElementOffsetReconnectAware<TScrollElement extends Elemen
   }
 
   const run = (effect: ReconnectEffect) => {
-    if (effect.type === "reconnected") return onReconnect?.()
+    if (effect.type === "reconnected") {
+      // Chromium can discard the native offset when a cached timeline's ancestor is moved.
+      // Correct that reset before remeasurement adopts zero as the reader's new position.
+      if (element.scrollTop === 0 && readingTop && preserveReadingPosition?.()) element.scrollTop = readingTop
+
+      return onReconnect?.()
+    }
 
     if (effect.type === "offset.deliver") return deliver(effect.offset, false)
 

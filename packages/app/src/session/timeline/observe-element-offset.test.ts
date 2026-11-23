@@ -122,6 +122,46 @@ test.each([
   }
 })
 
+test("restores a reader's last connected offset before reporting a reattached viewport", () => {
+  const frame = openFrame()
+  const { targetWindow } = frame
+  const mutations = controlledMutations(targetWindow)
+  const route = targetWindow.document.createElement("section")
+  const viewport = targetWindow.document.createElement("div")
+  route.append(viewport)
+  targetWindow.document.body.append(route)
+  const instance = attachedVirtualizer(viewport, { scrollOffset: 0, isScrollingResetDelay: 0 })
+
+  const cleanup = observeElementOffsetReconnectAware(
+    instance,
+    (offset) => {
+      instance.scrollOffset = offset
+    },
+    undefined,
+    () => true,
+  )
+
+  try {
+    viewport.scrollTop = 2400
+    viewport.dispatchEvent(new targetWindow.Event("scroll"))
+    expect(instance.scrollOffset).toBe(2400)
+    mutations.remove(route)
+    viewport.scrollTop = 0
+    viewport.dispatchEvent(new targetWindow.Event("scroll"))
+    mutations.append(targetWindow.document.body, route)
+    expect(viewport.scrollTop).toBe(2400)
+    // A genuine scroll to the top becomes the position to keep, too.
+    viewport.scrollTop = 0
+    viewport.dispatchEvent(new targetWindow.Event("scroll"))
+    mutations.remove(route)
+    mutations.append(targetWindow.document.body, route)
+    expect(viewport.scrollTop).toBe(0)
+  } finally {
+    cleanup()
+    frame.close()
+  }
+})
+
 test("keeps checking until stale reset-delay callbacks can no longer win", async () => {
   const frame = openFrame()
   const targetWindow = frame.targetWindow
