@@ -11,7 +11,8 @@
   flex-shrink: 0;
   align-items: center;
   gap: 12px;
-  height: 44px;
+  min-height: 44px;
+  padding-block: 4px;
   padding-inline: 20px 12px;
   background-color: var(--v2-background-bg-layer-01);
 }
@@ -19,9 +20,8 @@
 [data-slot="artifact-filename"] {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  user-select: text;
   color: var(--v2-text-text-base);
   font-size: 13px;
   font-weight: var(--font-weight-medium);

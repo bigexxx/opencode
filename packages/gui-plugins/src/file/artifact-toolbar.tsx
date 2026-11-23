@@ -63,7 +63,7 @@ export function ArtifactToolbar(props: {
   return (
     <div data-slot="artifact-toolbar" data-menu-open={store.open || undefined}>
       <div data-slot="artifact-filename" title={props.path}>
-        <bdi>{getFilename(props.path)}</bdi>
+        <bdi dir="ltr">{props.path}</bdi>
       </div>
       <div data-slot="artifact-toolbar-trailing">
         <div data-slot="artifact-metadata">
