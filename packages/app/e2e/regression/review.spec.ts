@@ -1,9 +1,10 @@
-import type { OpenCodeEvent, SessionMessageInfo } from "@opencode/client/promise"
+import type { OpenCodeEvent, SessionMessageContextEstimate, SessionMessageInfo } from "@opencode/client/promise"
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { base64Encode } from "@opencode/util/encode"
 import { SERVER, holdRoute, project, provider, session } from "../utils/app"
 import { browseFiles, openFileLauncher, openReviewLauncher, reviewTabs } from "../utils/side-panel"
 import { mockOpenCodeServer } from "../utils/mock-server"
+import { assistantMessage, messageUpdated, setupTimeline, stepStarted, userMessage } from "../utils/timeline"
 import { fileDiff, fileNode, openSession } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
 import { readFile } from "node:fs/promises"
@@ -623,6 +624,46 @@ test("context hides zero cost for Go and free models but keeps paid-model cost",
       await button.click()
     }
   }
+})
+
+test("Context keeps Skills disclosure when token estimates update and reorder the categories", async ({ page }) => {
+  const withEstimate = (tokens: number, id: string) => ({
+    ...assistantMessage([], { id }),
+    contextEstimate: [
+      { category: "skills", name: "review-helper", tokens },
+      { category: "user", tokens: 20 },
+    ] satisfies SessionMessageContextEstimate,
+  })
+
+  const timeline = await setupTimeline(page, { sessionMessages: [userMessage(), withEstimate(10, "msg_initial")] })
+
+  const updateEstimate = async (tokens: number) => {
+    const next = withEstimate(tokens, `msg_step_${tokens}`)
+
+    await timeline.send(stepStarted(next))
+    await timeline.send(messageUpdated(next))
+  }
+
+  await page.getByRole("button", { name: "Toggle session context", exact: true }).click()
+
+  const panel = page.locator('[data-slot="session-usage-content"]')
+  const skills = panel.getByText("Skills (listings and loaded content)", { exact: true })
+  const detail = panel.getByText("review-helper", { exact: true })
+
+  await expect(skills).toBeVisible()
+  await expect(detail).toBeHidden()
+
+  await skills.click()
+  await expect(detail).toBeVisible()
+  await updateEstimate(30)
+  await expect(panel.getByText("30 · 60%", { exact: true })).toBeVisible()
+  await expect(detail).toBeVisible()
+
+  await skills.click()
+  await expect(detail).toBeHidden()
+  await updateEstimate(5)
+  await expect(panel.getByText("5 · 20%", { exact: true })).toBeVisible()
+  await expect(detail).toBeHidden()
 })
 
 test("file tree expands Windows paths and scrolls long names in both directions", async ({ page }) => {

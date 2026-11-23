@@ -621,6 +621,7 @@ export function stepStarted(message: SessionMessageAssistant) {
     agent: message.agent,
     model: message.model,
     started: message.time.created,
+    contextEstimate: message.contextEstimate,
   })
 }
 
