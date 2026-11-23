@@ -143,6 +143,47 @@ const start = (
     ),
   )
 
+it.effect("dictation uses the stored API key behind an active ChatGPT login and returns only transcript text", () =>
+  Effect.gen(function* () {
+    const service = yield* Voice.Service
+    const bytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])
+    const text = yield* service.transcribe(bytes, "webm")
+    expect(text).toBe("Привет")
+    expect((yield* service.transcribe(new Uint8Array(), "webm").pipe(Effect.flip))._tag).toBe(
+      "Voice.InvalidRequestError",
+    )
+  }).pipe(
+    Effect.provide(
+      Voice.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            modelsDev,
+            mockIntegration(
+              (id) => (id === "openai" ? [credential("chatgpt", "oauth"), credential("stored", "key")] : []),
+              resolveCredential,
+            ),
+            RequestExecutor.layer.pipe(
+              Layer.provide(
+                Layer.succeed(
+                  HttpClient.HttpClient,
+                  HttpClient.make((req) =>
+                    Effect.sync(() => {
+                      expect(req.url).toBe("https://api.openai.com/v1/audio/transcriptions")
+                      expect(req.headers.authorization).toBe("Bearer sk-stored")
+                      expect(req.body._tag).toBe("FormData")
+                      return HttpClientResponse.fromWeb(req, Response.json({ text: " Привет " }))
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+)
+
 it.effect("uses the first key or env connection Integration lists and never a ChatGPT sign-in", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(1760000000_000)

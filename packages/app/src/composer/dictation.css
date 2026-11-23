@@ -1,0 +1,52 @@
+.dictation-controls,
+.dictation-monitor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+.dictation-controls {
+  margin-inline-end: 4px;
+}
+.dictation-controls button {
+  min-block-size: 36px;
+  min-inline-size: 36px;
+}
+/* The recording strip replaces the normal composer toolbar, so the only send button here sends the transcript. */
+[data-component="composer"]
+  :has(> [data-slot="composer-actions"] .dictation-controls[data-active])
+  > :not([data-slot="composer-actions"]),
+[data-slot="composer-actions"]:has(.dictation-controls[data-active]) > :not(.dictation-controls) {
+  display: none;
+}
+[data-slot="composer-actions"]:has(.dictation-controls[data-active]),
+.dictation-controls[data-active] {
+  flex: 1;
+  min-inline-size: 0;
+}
+.dictation-monitor,
+.dictation-status {
+  flex: 1;
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+  line-height: var(--line-height-base);
+}
+.dictation-monitor {
+  padding-inline: 6px;
+  container-type: inline-size;
+}
+.dictation-monitor svg {
+  flex: 1;
+  min-inline-size: 0;
+  max-inline-size: 180px;
+  height: 28px;
+  fill: var(--v2-icon-icon-accent);
+}
+.dictation-monitor time {
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 150px) {
+  .dictation-caption {
+    display: none;
+  }
+}

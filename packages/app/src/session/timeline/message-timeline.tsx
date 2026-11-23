@@ -14,6 +14,8 @@ import { TextShimmer } from "@opencode/ui/text-shimmer"
 import type { BackgroundTask, MountedSession, SessionScreen } from "@opencode/plugin/gui"
 import { PluginSlot } from "@/runtime/plugin/render"
 import { useLanguage } from "@/runtime/i18n/language"
+import { usePlatform } from "@/runtime/platform/platform"
+import { WeeklyUsageIndicators } from "@/usage/header"
 import { useSettings } from "@/settings/model"
 import { useServer } from "@/runtime/server/current"
 import { useWorkspaceLocation } from "@/workspaces/location"
@@ -152,6 +154,7 @@ function MessageTimelineView(
   const language = useLanguage()
   const command = useCommand()
   const pluginScoped = usePluginScoped()
+  const platform = usePlatform()
   const server = useServer()
   const data = server.ctx.data
   const sdk = useWorkspaceLocation()
@@ -623,6 +626,9 @@ function MessageTimelineView(
                   {(_id) => (
                     <>
                       {props.search}
+                      <Show when={platform.platform === "desktop" && props.active !== false}>
+                        <WeeklyUsageIndicators location={sdk().ref} compact={fit.compact} open={() => command.trigger("usage.view")} />
+                      </Show>
                       <PluginSlot
                         at="session.header"
                         input={{

@@ -18,12 +18,14 @@ import { storedZoomLevel } from "../windows/defaults"
 import { requestAttention } from "../windows/attention"
 import { focusWindow, showWindow } from "../windows/focus"
 import { sender } from "./context"
+import { readClaudeWeeklyUsage } from "../native/claude-usage"
 
 export const windowHandlers = WindowRpcs.toLayer(
   Effect.gen(function* () {
     const handoff = yield* IpcPortHandoff
 
     return WindowRpcs.of({
+      WindowClaudeWeeklyUsage: () => Effect.promise(readClaudeWeeklyUsage),
       WindowRequestAttention: (_args, context) =>
         Effect.promise(() => requestAttention(BrowserWindow.fromWebContents(sender(handoff, context)))),
       WindowRequestMicrophone: () =>

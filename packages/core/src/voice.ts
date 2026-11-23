@@ -1,14 +1,17 @@
 export * as Voice from "./voice.js"
 
-import { type AIError } from "@opencode/ai/effect"
+import { Media, type AIError } from "@opencode/ai/effect"
 import {
   Realtime,
+  Transcription,
+  TranscriptionClient,
   type RealtimeEngine,
   type RealtimeSession,
   type RealtimeTransport,
   type RealtimeTransportInput,
   type RealtimeTransportType,
 } from "@opencode/ai/experimental"
+import { configure } from "@opencode/ai/providers/openai"
 import { RequestExecutor } from "@opencode/ai/route"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Redacted, Schema } from "effect"
@@ -49,6 +52,7 @@ export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Vo
 export type Error = InvalidRequestError | UnavailableError
 
 export interface Interface {
+  readonly transcribe: (audio: Uint8Array, format: "webm" | "m4a" | "wav") => Effect.Effect<string, Error>
   readonly models: () => Effect.Effect<Models>
   readonly session: (input: SessionInput) => Effect.Effect<RealtimeTransport, Error>
 }
@@ -153,7 +157,35 @@ export const layer = Layer.effect(
       )
     })
 
-    return Service.of({ models, session })
+    const transcribe = Effect.fn("Voice.transcribe")(function* (audio: Uint8Array, format: "webm" | "m4a" | "wav") {
+      if (!audio.length || audio.length > 8 * 1024 * 1024)
+        return yield* new InvalidRequestError({ message: "Send a non-empty audio recording of at most 8 MiB." })
+
+      const connection = yield* findConnection("openai")
+      const credential = connection
+        ? yield* integrations.connection.resolve(connection).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined
+      if (credential?.type !== "key")
+        return yield* new UnavailableError({
+          service: "openai",
+          message: "Dictation needs an OpenAI API key on this server.",
+        })
+
+      const result = yield* Transcription.generate({
+        model: configure({ apiKey: Redacted.make(credential.key) }).transcription("gpt-4o-mini-transcribe"),
+        audio: Media.bytes(audio, { webm: "audio/webm", m4a: "audio/mp4", wav: "audio/wav" }[format]),
+      }).pipe(
+        Effect.provide(TranscriptionClient.layer),
+        Effect.provideService(RequestExecutor.Service, executor),
+        // An upstream diagnostic can quote credentials or request contents. Only return our own error.
+        Effect.mapError(
+          () => new UnavailableError({ service: "openai", message: "OpenAI could not transcribe the recording." }),
+        ),
+      )
+      return result.text.trim()
+    })
+
+    return Service.of({ models, session, transcribe })
   }),
 )
 

@@ -1,4 +1,5 @@
 import type { DesktopMenuAction, DesktopZoomLevel } from "@opencode/app/desktop-menu"
+import type { Provider } from "@opencode/schema/provider"
 import type { DesktopNativeBundle } from "@opencode/app/i18n/desktop-native"
 import type { StorageSnapshot } from "../shared/ipc-transport"
 import type { WindowBootstrap } from "../shared/window-bootstrap"
@@ -59,6 +60,7 @@ export type ElectronAPI = {
   getWindowFocused(): Promise<boolean>
   requestAttention(): Promise<void>
   requestMicrophone(): Promise<boolean>
+  claudeWeeklyUsage(): Promise<readonly Provider.UsageWindow[]>
   setVoiceCallActive(active: boolean): Promise<void>
   getWindowFullscreen(): Promise<boolean>
   onWindowFullscreenChanged(cb: (fullscreen: boolean) => void): () => void

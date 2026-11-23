@@ -1,6 +1,20 @@
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
 export const dict = {
+  "usage.weeklySubscriptions": "Weekly subscription limits",
+  "usage.weeklyRemaining": "{{percent}}% remaining",
+  "usage.weeklyLoading": "Checking…",
+  "usage.weeklyUnavailable": "Not reported",
+  "dictation.idle": "Dictate into the draft",
+  "dictation.listening": "Recording",
+  "dictation.keep": "Stop and keep in draft",
+  "dictation.saved": "Not sent. Your dictation is in the draft.",
+  "dictation.starting": "Waiting for microphone…",
+  "dictation.recording": "Finish dictation",
+  "dictation.transcribing": "Transcribing…",
+  "dictation.microphone": "Couldn’t record. Check microphone access for OpenCode.",
+  "dictation.empty": "No speech was recognized.",
+  "dictation.failed": "Couldn’t transcribe the recording.",
   "experiment.voiceCalls": "Voice calls",
   "voice.call": "Call",
   "voice.mute": "Mute",

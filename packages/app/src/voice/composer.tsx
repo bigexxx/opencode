@@ -28,13 +28,15 @@ import {
 } from "./panel-machine"
 import "./voice.css"
 
+const release = import.meta.env.VITE_OPENCODE_CHANNEL === "prod"
+
 const toggle = motionTuning.toggle("voice.calls", {
   label: en["experiment.voiceCalls"],
   group: "Voice",
   description: "Call button in the composer",
   target: ".voice-call-action",
   experiment: true,
-  value: false,
+  value: release,
 })
 
 // Where the panel was dragged to, as an offset from its bottom-right home.
@@ -53,7 +55,7 @@ export function VoiceComposer(props: ParentProps<{ session: SessionInfo | undefi
   onCleanup(motionTuning.subscribe(() => setState("enabled", toggle())))
 
   const enabled = () =>
-    platform.platform === "desktop" && import.meta.env.VITE_OPENCODE_CHANNEL !== "prod" && state.enabled
+    platform.platform === "desktop" && (!release || platform.os === "macos") && state.enabled
 
   createEffect(() => {
     const session = props.session

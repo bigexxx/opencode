@@ -13,6 +13,7 @@ const voice = makeLocationNode({
   layer: Layer.succeed(
     Voice.Service,
     Voice.Service.of({
+      transcribe: (audio, format) => Effect.succeed(`${format}:${audio.join(",")}`),
       models: () =>
         Effect.succeed({
           models: [
@@ -89,6 +90,16 @@ it.live("routes experimental voice models and session endpoints", () =>
     const modelsRes = yield* Effect.promise(() =>
       handler(new Request("http://opencode.local/api/experimental/voice/models")),
     )
+    const recording = yield* Effect.promise(() =>
+      handler(
+        new Request("http://opencode.local/api/experimental/voice/transcribe?format=m4a", {
+          method: "POST",
+          body: Uint8Array.of(0, 128, 255),
+          headers: { "content-type": "application/octet-stream" },
+        }),
+      ),
+    )
+    expect(yield* Effect.promise(() => recording.json())).toEqual({ data: { text: "m4a:0,128,255" } })
     expect(modelsRes.status).toBe(200)
     expect(yield* Effect.promise(() => modelsRes.json())).toEqual({
       data: {

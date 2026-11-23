@@ -124,6 +124,7 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
     }),
     viewCommand({
       id: "usage.view",
+      slash: "usage",
       title: language.t("command.usage.view"),
       description: language.t("command.usage.view.description"),
       onSelect: () => void viewUsage(),

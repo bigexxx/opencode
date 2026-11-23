@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
+import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 import { InvalidRequestError, LocationNotFoundError, ServiceUnavailableError } from "../errors.js"
 
 export const VoiceTransportType = Schema.Literals(["webrtc", "websocket"]).annotate({
@@ -48,6 +48,21 @@ export const VoiceTransport = Schema.Union([
 ]).annotate({ identifier: "VoiceTransport" })
 
 export const VoiceGroup = HttpApiGroup.make("server.voice")
+  .add(
+    HttpApiEndpoint.post("voice.transcribe", "/api/experimental/voice/transcribe", {
+      query: Schema.Struct({ format: Schema.Literals(["webm", "m4a", "wav"]) }),
+      payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
+      success: Schema.Struct({ data: Schema.Struct({ text: Schema.String }) }),
+      error: [InvalidRequestError, ServiceUnavailableError, LocationNotFoundError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "experimental.voice.transcribe",
+        summary: "Transcribe a recording",
+        description:
+          "Transcribe raw audio (up to 8 MiB) with the server's OpenAI API key and return the text without submitting a prompt. Experimental: may change without compatibility guarantees.",
+      }),
+    ),
+  )
   .add(
     HttpApiEndpoint.get("voice.models", "/api/experimental/voice/models", {
       success: Schema.Struct({

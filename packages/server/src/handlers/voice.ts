@@ -16,6 +16,26 @@ export const VoiceHandler = HttpApiBuilder.group(Api, "server.voice", (handlers)
     const services = locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))
     return handlers
       .handle(
+        "voice.transcribe",
+        Effect.fn("server.voice.transcribe")(
+          function* (request) {
+            const voice = yield* Voice.Service
+            const text = yield* voice
+              .transcribe(request.payload, request.query.format)
+              .pipe(
+                Effect.mapError((error) =>
+                  error._tag === "Voice.InvalidRequestError"
+                    ? new InvalidRequestError({ message: error.message })
+                    : new ServiceUnavailableError({ message: error.message, service: error.service }),
+                ),
+              )
+            return { data: { text } }
+          },
+          Effect.provide(services),
+          locationErrors,
+        ),
+      )
+      .handle(
         "voice.models",
         Effect.fn("server.voice.models")(
           function* () {

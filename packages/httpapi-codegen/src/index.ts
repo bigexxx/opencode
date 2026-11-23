@@ -857,11 +857,13 @@ function renderImportedEffectFiles(
         options.shapeModule === undefined
           ? result
           : `${item.operation.success === "stream" ? "preserveStream" : "preserveEffect"}<${prefix}Output>()(${result})`
+      // Opaque bodies need a request cast, but the adapter always requests decoded-only responses.
+      const rawRequest = `Parameters<${rawGroup}[${JSON.stringify(item.endpoint.identifier)}]>[0]${isOpaquePayload(item) ? ' & { readonly responseMode?: "decoded-only" }' : ""}`
       const declarations =
         options.shapeModule === undefined && item.operation.inputMode !== "none"
-          ? `type ${prefix}Request = Parameters<${rawGroup}[${JSON.stringify(item.endpoint.identifier)}]>[0]\ntype ${prefix}Input = { ${input} }\n`
+          ? `type ${prefix}Request = ${rawRequest}\ntype ${prefix}Input = { ${input} }\n`
           : isOpaquePayload(item)
-            ? `type ${prefix}Request = Parameters<${rawGroup}[${JSON.stringify(item.endpoint.identifier)}]>[0]\n`
+            ? `type ${prefix}Request = ${rawRequest}\n`
             : ""
       return `${declarations}const ${adapter} = (raw: ${rawGroup}) => (${argument}) => ${output}`
     })

@@ -6,6 +6,8 @@ import { createComponent, createEffect, createMemo, createSignal, on, onCleanup 
 import { Predicate } from "effect"
 import type { ComposerSuggestion } from "./types"
 import { createComposerEditor, type ComposerEditorModel } from "./editor/interaction"
+import { createComposerEditorActions } from "./editor/actions"
+import type { DictationInput } from "./dictation"
 import { selectionFromLines, type SelectedLineRange, useFile } from "@/workspaces/files/model"
 import { useComments } from "@/composer/comments"
 import { useCommand } from "@/shell/commands/command"
@@ -63,6 +65,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   const command = useCommand()
   const language = useLanguage()
   const platform = usePlatform()
+  const requestMicrophone = platform.requestMicrophone
   const serverSDK = useServerSDK()
   const tabs = useTabs()
   const prompt = adapter.state
@@ -504,6 +507,29 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
     },
     view: {
       placeholder,
+      dictation:
+        platform.platform === "desktop" && platform.os === "macos" && requestMicrophone
+          ? createMemo<DictationInput | undefined>(() => {
+              if (!available() || !adapter.ready() || submitView().busy) return
+              // Remount the recording control when another draft or queue item takes its place.
+              options?.queue?.editing()
+              const draft = createComposerEditorActions(prompt.capture().store)
+
+              return {
+                permission: requestMicrophone,
+                transcribe: (audio, signal) =>
+                  serverSDK.api.experimental.voice
+                    .transcribe({ format: "webm", payload: audio }, { signal })
+                    .then((r) => r.text),
+                insert: (text) => {
+                  // Preserve the selection and native undo when the user kept typing while we transcribed.
+                  if (editor && document.activeElement === editor && document.execCommand("insertText", false, text))
+                    return
+                  draft.addText(text)
+                },
+              }
+            })
+          : undefined,
       get agent() {
         const agents = adapter.controls().agents
 

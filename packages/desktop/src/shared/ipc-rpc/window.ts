@@ -1,10 +1,14 @@
 import { desktopZoomLevels } from "@opencode/app/desktop-menu"
 import { Schema } from "effect"
+import { Provider } from "@opencode/schema/provider"
 import { Rpc, RpcGroup } from "effect/rpc"
 
 export const WindowThemeReady = Rpc.make("WindowThemeReady")
 
 export const WindowRequestMicrophone = Rpc.make("WindowRequestMicrophone", { success: Schema.Boolean })
+export const WindowClaudeWeeklyUsage = Rpc.make("WindowClaudeWeeklyUsage", {
+  success: Schema.Array(Provider.UsageWindow),
+})
 
 export const WindowSetVoiceCallActive = Rpc.make("WindowSetVoiceCallActive", { payload: { active: Schema.Boolean } })
 
@@ -68,6 +72,7 @@ export const WindowDismissToast = Rpc.make("WindowDismissToast", { payload: { ta
 export const WindowRpcs = RpcGroup.make(
   WindowRequestAttention,
   WindowRequestMicrophone,
+  WindowClaudeWeeklyUsage,
   WindowSetVoiceCallActive,
   WindowThemeReady,
   WindowGetFocused,

@@ -1,4 +1,5 @@
 import { createSimpleContext } from "@opencode/ui/context"
+import type { Provider } from "@opencode/schema/provider"
 import type { AsyncStorage, SyncStorage } from "@solid-primitives/storage"
 import type { Accessor } from "solid-js"
 import type { DesktopMenuAction, DesktopZoomLevel } from "@/shell/commands/desktop-menu"
@@ -34,6 +35,7 @@ export type FatalRendererErrorLog = {
 }
 
 type PlatformBase = {
+  claudeWeeklyUsage?(): Promise<readonly Provider.UsageWindow[]>
   requestMicrophone?(): Promise<boolean>
   setVoiceCallActive?(active: boolean): Promise<void>
   /** App version */

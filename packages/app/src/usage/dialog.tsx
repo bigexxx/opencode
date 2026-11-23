@@ -20,6 +20,7 @@ import {
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useData } from "@/runtime/server/current"
+import { useWeeklyUsage, weeklyPlans } from "./weekly"
 import { useUsageFormat } from "./format"
 import {
   type BudgetLabel,
@@ -51,6 +52,51 @@ export function DialogUsage(props: {
 }) {
   const data = useData()
   const language = useLanguage()
+  const platform = usePlatform()
+  const format = useUsageFormat()
+  const weekly = useWeeklyUsage(() => props.location, "dialog")
+
+  const subscriptions = () =>
+    platform.platform === "desktop" && (
+      <Section label={language.t("usage.weeklySubscriptions")}>
+        <Panel gap={8}>
+          <For each={weeklyPlans}>
+            {(name) => {
+              const window = () => weekly.window(name)
+
+              return (
+                <Item>
+                  <div class="flex items-center justify-between gap-2">
+                    <Line class="font-[530]">{name}</Line>
+                    <Show
+                      when={window()}
+                      fallback={
+                        <Line class="text-v2-text-text-muted">
+                          {language.t(weekly.loading(name) ? "usage.weeklyLoading" : "usage.weeklyUnavailable")}
+                        </Line>
+                      }
+                    >
+                      {(w) => (
+                        <Spend
+                          reached={w().remainingPercent === 0}
+                          status={language.t("usage.weeklyRemaining", { percent: Math.round(w().remainingPercent) })}
+                        >
+                          {language.t("usage.footer.resets", { time: format.shortTime(w().resetsAt) })}
+                        </Spend>
+                      )}
+                    </Show>
+                  </div>
+                  <Show when={window()}>
+                    {(w) => <Track fill={w().remainingPercent / 100} reached={w().remainingPercent === 0} />}
+                  </Show>
+                </Item>
+              )
+            }}
+          </For>
+        </Panel>
+      </Section>
+    )
+
   const key = (location: LocationRef) => JSON.stringify([location.directory, location.workspaceID ?? null])
 
   const start = startUsageDialog({
@@ -129,14 +175,12 @@ export function DialogUsage(props: {
       when={ready()}
       fallback={
         <UsageFrame>
+          {subscriptions()}
           <Switch>
             <Match when={view().status === "signed-out"}>
               <div class="flex flex-col px-3 pb-3">
                 <Panel gap={8}>
-                  <Message
-                    title={language.t("usage.signedOut.title")}
-                    body={language.t("usage.signedOut.body")}
-                  />
+                  <Message title={language.t("usage.signedOut.title")} body={language.t("usage.signedOut.body")} />
                 </Panel>
               </div>
             </Match>
@@ -166,6 +210,7 @@ export function DialogUsage(props: {
       {(info) => (
         <UsageDialogContent
           info={info()}
+          subscriptions={subscriptions()}
           model={props.model}
           credits={props.credits}
           onSwitchModel={props.onSwitchModel}
@@ -177,6 +222,7 @@ export function DialogUsage(props: {
 
 /** The dialog for usage limits already loaded. */
 export function UsageDialogContent(props: {
+  subscriptions?: JSX.Element
   info: UsageLimitsInfo
   model?: CurrentModel
   credits?: boolean
@@ -343,6 +389,7 @@ export function UsageDialogContent(props: {
         </>
       }
     >
+      {props.subscriptions}
       <Show when={view().callout}>
         {(value) => (
           <div data-slot="usage-callout" class="flex items-stretch gap-0.5 px-4">

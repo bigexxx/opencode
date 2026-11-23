@@ -119,6 +119,8 @@ import type {
   ExperimentalGenerateVideoGetOutput,
   ExperimentalGenerateDecisionsInput,
   ExperimentalGenerateDecisionsOutput,
+  ExperimentalVoiceTranscribeInput,
+  ExperimentalVoiceTranscribeOutput,
   ExperimentalVoiceModelsOutput,
   ExperimentalVoiceSessionInput,
   ExperimentalVoiceSessionOutput,
@@ -1269,6 +1271,20 @@ export function make(options: ClientOptions) {
           ).then((value) => value.data),
       },
       voice: {
+        transcribe: (input: ExperimentalVoiceTranscribeInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalVoiceTranscribeOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/voice/transcribe`,
+              query: { format: input["format"] },
+              body: input["payload"],
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+              binaryBody: true,
+            },
+            requestOptions,
+          ).then((value) => value.data),
         models: (requestOptions?: RequestOptions) =>
           request<{ readonly data: ExperimentalVoiceModelsOutput }>(
             {

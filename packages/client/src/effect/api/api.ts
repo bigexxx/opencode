@@ -1562,6 +1562,15 @@ export interface ExperimentalGenerateApi<E = never> {
   readonly decisions: ExperimentalGenerateDecisionsOperation<E>
 }
 
+export type ExperimentalVoiceTranscribeInput = {
+  readonly format: "webm" | "m4a" | "wav"
+  readonly payload: globalThis.Uint8Array
+}
+export type ExperimentalVoiceTranscribeOutput = { readonly text: string }
+export type ExperimentalVoiceTranscribeOperation<E = never> = (
+  input: ExperimentalVoiceTranscribeInput,
+) => Effect.Effect<ExperimentalVoiceTranscribeOutput, E>
+
 export type ExperimentalVoiceModelsOutput = {
   readonly models: ReadonlyArray<{
     readonly model: string
@@ -1592,6 +1601,7 @@ export type ExperimentalVoiceSessionOperation<E = never> = (
 ) => Effect.Effect<ExperimentalVoiceSessionOutput, E>
 
 export interface ExperimentalVoiceApi<E = never> {
+  readonly transcribe: ExperimentalVoiceTranscribeOperation<E>
   readonly models: ExperimentalVoiceModelsOperation<E>
   readonly session: ExperimentalVoiceSessionOperation<E>
 }

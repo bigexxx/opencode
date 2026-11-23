@@ -60,6 +60,7 @@ import {
 } from "./machine"
 import { composerHistoryPreviewHeight, composerPopoverActiveID, isComposerPopoverOpen } from "../suggestions/machine"
 import { QuoteCommentEditor } from "./quote-comment"
+import { ComposerDictation } from "../dictation"
 import { selectQuoteCommentView, type QuoteCommentController } from "../quote-comment-machine"
 import "../attachments/attachments.css"
 import "./editor.css"
@@ -531,6 +532,19 @@ export function ComposerEditor(props: ComposerEditorProps) {
           <Show when={!touch()}>
             <div data-slot="composer-actions" class="flex shrink-0 items-center">
               <Show when={mode() === "normal"}>
+                <Show when={!props.disabled && !props.readOnly && view.dictation?.()} keyed>
+                  {(input) => (
+                    <ComposerDictation
+                      input={input}
+                      onSend={() => {
+                        if (!props.controller.canSubmit()) return false
+                        props.controller.submit()
+
+                        return true
+                      }}
+                    />
+                  )}
+                </Show>
                 <ComposerEditorAlternateDelivery
                   controller={props.controller}
                   keybind={props.alternateKeybind ?? ["Mod", "Enter"]}

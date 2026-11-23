@@ -1,6 +1,10 @@
 // Every icon the app draws, one entry per artwork. Consumers center the SVG viewport, so each icon must center its
 // artwork within its viewBox.
 const icons = {
+  microphone: {
+    viewBox: "0 0 16 16",
+    body: `<rect x="5.5" y="1.5" width="5" height="8" rx="2.5" stroke="currentColor"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5m-2 0h4" stroke="currentColor" stroke-linecap="round"/>`,
+  },
   "align-right": {
     viewBox: "0 0 20 20",
     body: `<path d="M12.292 6.04167L16.2503 9.99998L12.292 13.9583M2.91699 9.99998H15.6253M17.0837 3.75V16.25" stroke="currentColor" stroke-linecap="square"/>`,

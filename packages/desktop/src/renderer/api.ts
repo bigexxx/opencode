@@ -66,6 +66,7 @@ export const api: ElectronAPI = {
   getWindowFocused: () => invoke("WindowGetFocused"),
   requestAttention: () => invoke("WindowRequestAttention"),
   requestMicrophone: () => invoke("WindowRequestMicrophone"),
+  claudeWeeklyUsage: () => invoke("WindowClaudeWeeklyUsage"),
   setVoiceCallActive: (active) => invoke("WindowSetVoiceCallActive", { active }),
   getWindowFullscreen: () => invoke("WindowGetFullscreen"),
   onWindowFullscreenChanged: (cb) => listen("WindowFullscreenChanged", (event) => cb(event.fullscreen)),

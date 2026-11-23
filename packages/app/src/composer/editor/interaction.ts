@@ -6,6 +6,7 @@ import { focusField, handOffFocus, handoffRing } from "@opencode/ui/context/fiel
 import { abort } from "@opencode/util/abort"
 import { createComposerAttachments, type ComposerAttachmentConfig } from "../attachments/attachments"
 import type { Upload } from "../attachments/uploads"
+import type { DictationInput } from "../dictation"
 import { resolveBlobUrl } from "@/runtime/persistence/drafts"
 import { createComposerEditorActions, type ComposerStateStoreInput } from "./actions"
 import type {
@@ -53,6 +54,7 @@ export type ComposerSelectControl = {
 }
 
 export type ComposerEditorView = {
+  dictation?: Accessor<DictationInput | undefined>
   draftOnly?: boolean
   placeholder?: Accessor<string>
   add?: {

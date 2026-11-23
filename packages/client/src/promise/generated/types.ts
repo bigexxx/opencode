@@ -4163,6 +4163,13 @@ export type ExperimentalGenerateDecisionsInput = {
 
 export type ExperimentalGenerateDecisionsOutput = GenerateDecisionsResponse["data"]
 
+export type ExperimentalVoiceTranscribeInput = {
+  readonly format: "webm" | "m4a" | "wav"
+  readonly payload: globalThis.Uint8Array | globalThis.Blob
+}
+
+export type ExperimentalVoiceTranscribeOutput = { data: { text: string } }["data"]
+
 export type ExperimentalVoiceModelsOutput = VoiceModelsResponse["data"]
 
 export type ExperimentalVoiceSessionInput = {

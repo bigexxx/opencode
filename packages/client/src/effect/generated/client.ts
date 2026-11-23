@@ -125,6 +125,8 @@ import type {
   ExperimentalGenerateVideoGetOutput,
   ExperimentalGenerateDecisionsInput,
   ExperimentalGenerateDecisionsOutput,
+  ExperimentalVoiceTranscribeInput,
+  ExperimentalVoiceTranscribeOutput,
   ExperimentalVoiceModelsOutput,
   ExperimentalVoiceSessionInput,
   ExperimentalVoiceSessionOutput,
@@ -1011,6 +1013,21 @@ const adaptGroupExperimentalGenerate = (raw: RawClient["server.generate"]) => ({
   decisions: EndpointExperimentalGenerateDecisions(raw),
 })
 
+type ExperimentalVoiceTranscribeRequest = Parameters<RawClient["server.voice"]["voice.transcribe"]>[0] & {
+  readonly responseMode?: "decoded-only"
+}
+const EndpointExperimentalVoiceTranscribe =
+  (raw: RawClient["server.voice"]) => (input: ExperimentalVoiceTranscribeInput) =>
+    preserveEffect<ExperimentalVoiceTranscribeOutput>()(
+      raw["voice.transcribe"]({
+        query: { format: input["format"] },
+        payload: input["payload"],
+      } as ExperimentalVoiceTranscribeRequest).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalVoiceModels = (raw: RawClient["server.voice"]) => () =>
   preserveEffect<ExperimentalVoiceModelsOutput>()(
     raw["voice.models"]({}).pipe(
@@ -1030,6 +1047,7 @@ const EndpointExperimentalVoiceSession = (raw: RawClient["server.voice"]) => (in
   )
 
 const adaptGroupExperimentalVoice = (raw: RawClient["server.voice"]) => ({
+  transcribe: EndpointExperimentalVoiceTranscribe(raw),
   models: EndpointExperimentalVoiceModels(raw),
   session: EndpointExperimentalVoiceSession(raw),
 })
