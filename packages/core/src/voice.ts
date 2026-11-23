@@ -161,7 +161,10 @@ export const layer = Layer.effect(
       if (!audio.length || audio.length > 8 * 1024 * 1024)
         return yield* new InvalidRequestError({ message: "Send a non-empty audio recording of at most 8 MiB." })
 
-      const connection = yield* findConnection("openai")
+      const connection = yield* integrations.connection.active(
+        Integration.ID.make("openai"),
+        (item) => item.type === "env" || item.method === "key",
+      )
       const credential = connection
         ? yield* integrations.connection.resolve(connection).pipe(Effect.orElseSucceed(() => undefined))
         : undefined

@@ -180,8 +180,11 @@ export interface Interface extends State.Transformable<Editor> {
   /** Returns all integrations with their methods and current connections. */
   readonly list: () => Effect.Effect<Info[]>
   readonly connection: {
-    /** Returns the active connection for one integration. */
-    readonly active: (id: ID) => Effect.Effect<IntegrationConnection.Info | undefined>
+    /** Returns the preferred matching connection, including stored credentials before plugin registration. */
+    readonly active: (
+      id: ID,
+      accepts?: (connection: IntegrationConnection.Info) => boolean,
+    ) => Effect.Effect<IntegrationConnection.Info | undefined>
     /** Resolves a connection into credential material or an external credential-source reference. */
     readonly resolve: (
       connection: IntegrationConnection.Info,
@@ -694,9 +697,10 @@ const layer = Layer.effect(
         return sortedEntries().map((entry) => project(entry, resolveConnections(entry, saved.get(entry.ref.id) ?? [])))
       }),
       connection: {
-        active: Effect.fn("Integration.connection.active")(function* (id) {
+        active: Effect.fn("Integration.connection.active")(function* (id, accepts) {
           const entry = state.get().integrations.get(id)
-          return resolveConnections(entry, yield* credentials.list(id))[0]
+          const connections = resolveConnections(entry, yield* credentials.list(id))
+          return accepts ? connections.find(accepts) : connections[0]
         }),
         resolve: Effect.fn("Integration.connection.resolve")(function* (connection) {
           if (connection.type === "env") {

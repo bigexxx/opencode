@@ -1,10 +1,12 @@
 import { expect } from "bun:test"
 import { RequestExecutor } from "@opencode/ai/route"
 import { Credential } from "@opencode/core/credential"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Integration } from "@opencode/core/integration"
 import { ModelsDev } from "@opencode/core/models-dev"
 import { Provider } from "@opencode/core/provider"
 import { Voice } from "@opencode/core/voice"
+import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer } from "effect"
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -143,36 +145,55 @@ const start = (
     ),
   )
 
-it.effect("dictation uses the stored API key behind an active ChatGPT login and returns only transcript text", () =>
-  Effect.gen(function* () {
-    const service = yield* Voice.Service
-    const bytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])
-    const text = yield* service.transcribe(bytes, "webm")
-    expect(text).toBe("Привет")
-    expect((yield* service.transcribe(new Uint8Array(), "webm").pipe(Effect.flip))._tag).toBe(
-      "Voice.InvalidRequestError",
-    )
-  }).pipe(
-    Effect.provide(
-      Voice.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            modelsDev,
-            mockIntegration(
-              (id) => (id === "openai" ? [credential("chatgpt", "oauth"), credential("stored", "key")] : []),
-              resolveCredential,
-            ),
-            RequestExecutor.layer.pipe(
-              Layer.provide(
-                Layer.succeed(
-                  HttpClient.HttpClient,
-                  HttpClient.make((req) =>
-                    Effect.sync(() => {
-                      expect(req.url).toBe("https://api.openai.com/v1/audio/transcriptions")
-                      expect(req.headers.authorization).toBe("Bearer sk-stored")
-                      expect(req.body._tag).toBe("FormData")
-                      return HttpClientResponse.fromWeb(req, Response.json({ text: " Привет " }))
-                    }),
+testEffect(AppNodeBuilder.build(LayerNode.group([Integration.node, Credential.node]))).effect(
+  "dictation uses the stored API key behind an active ChatGPT login before provider registration",
+  () =>
+    Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      const integrations = yield* Integration.Service
+      const integrationID = Integration.ID.make("openai")
+      const service = yield* Voice.Service
+      const bytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])
+      expect(yield* integrations.get(integrationID)).toBeUndefined()
+      yield* credentials.create({
+        integrationID,
+        value: Credential.OAuth.make({
+          type: "oauth",
+          methodID: Integration.MethodID.make("chatgpt"),
+          access: "test",
+          refresh: "test",
+          expires: 0,
+        }),
+      })
+      expect((yield* service.transcribe(bytes, "webm").pipe(Effect.flip)).message).toContain("OpenAI API key")
+      yield* credentials.create({
+        integrationID,
+        activate: false,
+        value: Credential.Key.make({ type: "key", key: "sk-stored" }),
+      })
+      const text = yield* service.transcribe(bytes, "webm")
+      expect(text).toBe("Привет")
+      expect((yield* service.transcribe(new Uint8Array(), "webm").pipe(Effect.flip))._tag).toBe(
+        "Voice.InvalidRequestError",
+      )
+    }).pipe(
+      Effect.provide(
+        Voice.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              modelsDev,
+              RequestExecutor.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(
+                    HttpClient.HttpClient,
+                    HttpClient.make((req) =>
+                      Effect.sync(() => {
+                        expect(req.url).toBe("https://api.openai.com/v1/audio/transcriptions")
+                        expect(req.headers.authorization).toBe("Bearer sk-stored")
+                        expect(req.body._tag).toBe("FormData")
+                        return HttpClientResponse.fromWeb(req, Response.json({ text: " Привет " }))
+                      }),
+                    ),
                   ),
                 ),
               ),
@@ -181,7 +202,6 @@ it.effect("dictation uses the stored API key behind an active ChatGPT login and 
         ),
       ),
     ),
-  ),
 )
 
 it.effect("uses the first key or env connection Integration lists and never a ChatGPT sign-in", () =>
