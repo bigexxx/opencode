@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process"
 import { homedir } from "node:os"
 import { Option, Schema } from "effect"
-import type { Provider } from "@opencode/schema/provider"
 
 const reply = Schema.fromJsonString(
   Schema.Struct({
@@ -32,7 +31,7 @@ const reply = Schema.fromJsonString(
   }),
 )
 
-export function claudeWeeklyWindows(output: string): Provider.UsageWindow[] {
+export function claudeWeeklyWindows(output: string) {
   for (const line of output.split("\n")) {
     const data = Schema.decodeUnknownOption(reply)(line)
 
@@ -52,8 +51,8 @@ export function claudeWeeklyWindows(output: string): Provider.UsageWindow[] {
 }
 
 /** Ask the local CLI for its plan counters without sending a prompt or reading login tokens or transcripts. */
-export function readClaudeWeeklyUsage() {
-  return new Promise<Provider.UsageWindow[]>((resolve) => {
+export function readClaudeWeeklyUsage(signal?: AbortSignal) {
+  return new Promise<ReturnType<typeof claudeWeeklyWindows>>((resolve) => {
     const child = execFile(
       process.env.OPENCODE_CLAUDE_PATH || "claude",
       [
@@ -67,7 +66,7 @@ export function readClaudeWeeklyUsage() {
         "--output-format",
         "stream-json",
       ],
-      { cwd: homedir(), timeout: 12_000, maxBuffer: 1024 * 1024 },
+      { cwd: homedir(), timeout: 12_000, maxBuffer: 1024 * 1024, signal },
       (error, stdout) => resolve(error ? [] : claudeWeeklyWindows(stdout)),
     )
 

@@ -2680,6 +2680,7 @@ export type ConfigEntry =
           recommended_api?: boolean
           full_codemode?: boolean
           machines?: boolean
+          claude_subscription_usage?: boolean
           home_memory?: boolean
           project_overlay?: boolean
           sqlite_fts?: boolean

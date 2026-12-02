@@ -1,11 +1,54 @@
 import { expect } from "bun:test"
+import fs from "node:fs/promises"
+import path from "node:path"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { Plugin } from "@opencode/plugin/effect"
 import { Context, Deferred, Effect, Layer } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
+import { withEnv } from "../../core/test/fixture/env"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
+import { ServerFetch } from "../src/fetch"
 import { createRoutes } from "../src/routes"
+
+it.live("only the global server opt-in exposes Claude subscription usage to authenticated clients", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped("opencode-provider-usage-")
+    const global = path.join(tmp.path, "global")
+    const project = path.join(tmp.path, "project")
+    const config = JSON.stringify({ experimental: { claude_subscription_usage: true } })
+    yield* Effect.promise(() => fs.mkdir(global))
+    yield* Effect.promise(() => fs.mkdir(project))
+    yield* Effect.promise(() => fs.writeFile(path.join(project, "opencode.json"), config))
+    const options = {
+      password: "secret",
+      database: { path: ":memory:" },
+      config: { directory: global },
+      fs: { filewatcher: false },
+      models: { fetch: false },
+    } as const
+    const url = new URL("/api/provider/claude-agent/usage", "http://opencode.local")
+    url.searchParams.set("location[directory]", project)
+    const request = () => new Request(url, { headers: { authorization: `Basic ${btoa("opencode:secret")}` } })
+    yield* withEnv({ OPENCODE_CLAUDE_PATH: path.join(tmp.path, "missing-claude"), OPENCODE_FLAGS: undefined }, () =>
+      Effect.gen(function* () {
+        const disabled = yield* ServerFetch.make(options)
+        const denied = yield* Effect.promise(() => disabled(request()))
+        expect(yield* Effect.promise(() => denied.json())).toMatchObject({
+          data: { status: "unsupported", windows: [] },
+        })
+        const enabled = yield* ServerFetch.make({ ...options, config: { ...options.config, content: config } })
+        const unauthenticated = yield* Effect.promise(() => enabled(new Request(url)))
+        expect(unauthenticated.status).toBe(401)
+        const missing = yield* Effect.promise(() => enabled(request()))
+        expect(missing.status).toBe(200)
+        expect(yield* Effect.promise(() => missing.json())).toMatchObject({
+          data: { status: "unavailable", windows: [] },
+        })
+      }),
+    )
+  }),
+)
 
 it.live(
   "catalog reads answer while plugins are still activating",

@@ -1,3 +1,4 @@
+import { readClaudeWeeklyUsage } from "@opencode/util/claude-usage"
 import { app, BrowserWindow, systemPreferences } from "electron"
 import { Effect } from "effect"
 import { WindowRpcs } from "../../shared/ipc-rpc"
@@ -18,7 +19,6 @@ import { storedZoomLevel } from "../windows/defaults"
 import { requestAttention } from "../windows/attention"
 import { focusWindow, showWindow } from "../windows/focus"
 import { sender } from "./context"
-import { readClaudeWeeklyUsage } from "../native/claude-usage"
 
 export const windowHandlers = WindowRpcs.toLayer(
   Effect.gen(function* () {

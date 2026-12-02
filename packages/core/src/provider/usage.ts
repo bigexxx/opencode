@@ -76,3 +76,11 @@ export const read = Effect.fn("ProviderUsage.read")(
       Effect.orElseSucceed((): Provider.Usage => ({ status: "unavailable", windows: [] })),
     ),
 )
+
+export const readClaude = Effect.fn("ProviderUsage.readClaude")(function* () {
+  const windows = yield* Effect.tryPromise(async (signal) => {
+    const { readClaudeWeeklyUsage } = await import("@opencode/util/claude-usage")
+    return await readClaudeWeeklyUsage(signal)
+  }).pipe(Effect.orElseSucceed(() => []))
+  return { status: windows.length ? "available" : "unavailable", windows } satisfies Provider.Usage
+})

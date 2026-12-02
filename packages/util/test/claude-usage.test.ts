@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { claudeWeeklyWindows } from "./claude-usage"
+import { claudeWeeklyWindows } from "../src/claude-usage.js"
 
 test("keeps the weekly plan and Fable counters separate even when Fable is not the active restriction", () => {
   const resets_at = "2026-11-30T01:00:00Z"
