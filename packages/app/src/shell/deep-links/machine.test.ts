@@ -1,15 +1,33 @@
 import { describe, expect, test } from "bun:test"
-import { INITIAL_DEEP_LINK_STATE, parseDeepLink, transitionDeepLinks, type DeepLinkEvent } from "./machine"
+import { INITIAL_DEEP_LINK_STATE, parseDeepLink, transitionDeepLinks, type DeepLink, type DeepLinkEvent } from "./machine"
 
 const project = `opencode://open-project?directory=${encodeURIComponent("C:\\work\\api")}`
 
 const session = `opencode://new-session?directory=%2Frepo&prompt=${encodeURIComponent("fix the build")}`
 
+const existing = "opencode://open-session?sessionID=ses_existing"
+
+const ready = { type: "readiness", value: "projects-ready" } as const
+
+const projectLink = { type: "open-project", directory: "C:\\work\\api" } as const
+
+const existingLink = { type: "open-session", sessionID: "ses_existing" } as const
+
 describe("deep links", () => {
   test.each([
-    { url: project, link: { type: "open-project", directory: "C:\\work\\api" } },
+    { url: project, link: projectLink },
     { url: "opencode://open-project?directory=/repo", link: { type: "open-project", directory: "/repo" } },
     { url: session, link: { type: "new-session", directory: "/repo", prompt: "fix the build" } },
+    { url: existing, link: existingLink },
+    {
+      url: `${existing}&server=https%3A%2F%2Fbackend.example%2F`,
+      link: { type: "open-session", sessionID: "ses_existing", server: "https://backend.example" },
+    },
+    { url: `${existing}&server=https%3A%2F%2Fuser%3Asecret%40backend.example`, link: undefined },
+    { url: `${existing}&server=https%3A%2F%2Fbackend.example%2F%3Ftoken%3Dsecret`, link: undefined },
+    { url: `${existing}&token=secret`, link: undefined },
+    { url: `${existing}&sessionID=ses_other`, link: undefined },
+    { url: "opencode://open-session?sessionID=ses_a%2F..", link: undefined },
     {
       url: "opencode://new-session?directory=/repo",
       link: { type: "new-session", directory: "/repo", prompt: undefined },
@@ -26,36 +44,52 @@ describe("deep links", () => {
   test("a link that started the app waits for the app's server, then each opens in order", () => {
     const events: DeepLinkEvent[] = [
       { type: "links.received", urls: [project, "opencode://console/authorized?window=a"] },
-      { type: "server.lost" },
+      { type: "readiness", value: "shell-ready" },
       { type: "links.received", urls: [session] },
-      { type: "server.ready" },
+      { type: "links.received", urls: [existing] },
+      ready,
     ]
 
     const result = events.reduce(
       (acc, event) => {
         const next = transitionDeepLinks(acc.state, event)
 
-        return { state: next.state, opened: [...acc.opened, ...next.effects.map((effect) => effect.link.directory)] }
+        return { state: next.state, opened: [...acc.opened, ...next.effects.map((effect) => effect.link)] }
       },
-      { state: INITIAL_DEEP_LINK_STATE, opened: new Array<string>() },
+      { state: INITIAL_DEEP_LINK_STATE, opened: new Array<DeepLink>() },
     )
 
-    expect(result.opened).toEqual(["C:\\work\\api", "/repo"])
-    expect(result.state).toEqual({ type: "ready" })
+    expect(result.opened).toEqual([
+      projectLink,
+      { type: "new-session", directory: "/repo", prompt: "fix the build" },
+      existingLink,
+    ])
+    expect(result.state.queued).toEqual([])
   })
 
   test("while the server is ready a link opens at once, and after it drops links wait again", () => {
-    const ready = transitionDeepLinks(INITIAL_DEEP_LINK_STATE, { type: "server.ready" }).state
-    const opened = transitionDeepLinks(ready, { type: "links.received", urls: [project] })
+    const mounted = transitionDeepLinks(INITIAL_DEEP_LINK_STATE, ready).state
+    const opened = transitionDeepLinks(mounted, { type: "links.received", urls: [project] })
 
-    expect(opened.state).toBe(ready)
+    expect(opened.state).toBe(mounted)
     expect(opened.effects).toEqual([{ type: "open", link: { type: "open-project", directory: "C:\\work\\api" } }])
 
-    const lost = transitionDeepLinks(ready, { type: "server.lost" }).state
+    const lost = transitionDeepLinks(mounted, { type: "readiness", value: "shell-ready" }).state
     const waiting = transitionDeepLinks(lost, { type: "links.received", urls: [project] })
 
     expect(waiting.effects).toEqual([])
-    expect(waiting.state).toEqual({ type: "waiting", queued: [{ type: "open-project", directory: "C:\\work\\api" }] })
+    expect(waiting.state.queued).toEqual([projectLink])
+  })
+
+  test("an existing chat can open after shell hydration without waiting for the local server's projects", () => {
+    const arrived = { type: "links.received", urls: [existing] } as const
+    const cold = transitionDeepLinks(INITIAL_DEEP_LINK_STATE, arrived)
+    const mounted = transitionDeepLinks(cold.state, { type: "readiness", value: "shell-ready" })
+
+    expect(cold.effects).toEqual([])
+    expect(mounted.effects).toEqual([{ type: "open", link: existingLink }])
+    expect(mounted.state.queued).toEqual([])
+    expect(transitionDeepLinks(mounted.state, arrived).effects).toEqual(mounted.effects)
   })
 
   test("a link the app doesn't open changes nothing", () => {

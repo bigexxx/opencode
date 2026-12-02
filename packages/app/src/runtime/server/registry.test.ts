@@ -87,6 +87,19 @@ test("treats WSL and mismatched-port loopback servers as remote connections", ()
   )
 })
 
+test("a session link prefers the exact endpoint, then a loopback alias with the same base path", () => {
+  const sidecar: ServerConnection.Sidecar = { type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } }
+  const proxy: ServerConnection.Http = { type: "http", http: { url: "http://127.0.0.1:4096/team/" } }
+  const exact: ServerConnection.Http = { type: "http", http: { url: "http://localhost:4096" } }
+
+  expect(ServerConnection.forSessionLink([sidecar], "http://localhost:4096")).toBe(sidecar)
+  expect(ServerConnection.forSessionLink([sidecar, exact], "http://localhost:4096")).toBe(exact)
+  expect(ServerConnection.forSessionLink([sidecar, proxy], "http://[::1]:4096/team")).toBe(proxy)
+  expect(ServerConnection.forSessionLink([sidecar], "http://localhost:4096/team")).toBeUndefined()
+  expect(ServerConnection.forSessionLink([sidecar], "http://localhost:4097")).toBeUndefined()
+  expect(ServerConnection.forSessionLink([sidecar], "https://localhost:4096")).toBeUndefined()
+})
+
 test("keeps exact persisted server identities and prevents removing provided servers", () => {
   const stored = Schema.decodeUnknownSync(serverSchema())({
     list: ["http://localhost:4096", "http://localhost:4096/", "http://127.0.0.1:4096"],

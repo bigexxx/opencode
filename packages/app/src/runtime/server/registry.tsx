@@ -1,4 +1,5 @@
 import { createSimpleContext } from "@opencode/ui/context"
+import { sessionLinkServer } from "@opencode/util/session-link"
 import { useLanguage } from "@/runtime/i18n/language"
 import { batch, createMemo } from "solid-js"
 import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
@@ -203,6 +204,24 @@ export namespace ServerConnection {
     if (conn.type !== "plugin") return conn.http
 
     return conn.status.type === "ready" ? conn.status.http : undefined
+  }
+
+  /** Resolve the link's normalized URL against saved connections, never adding a new endpoint. */
+  export function forSessionLink(connections: readonly Any[], target: string) {
+    let alias: Any | undefined
+
+    for (const conn of connections) {
+      const url = sessionLinkServer(http(conn)?.url ?? "")
+
+      if (!url) continue
+
+      if (url === target) return conn
+
+      // Reverse proxies may serve separate backends at different paths on the same loopback port.
+      if (!alias && sameLoopbackServer(target, url) && new URL(url).pathname === new URL(target).pathname) alias = conn
+    }
+
+    return alias
   }
 
   // The desktop sidecar, or a loopback http connection on the same port as the app's own server. Other loopback

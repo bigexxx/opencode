@@ -95,6 +95,7 @@ const Handlers = Runtime.handlers(Commands, {
   reload: () => import("./commands/handlers/reload"),
   session: {
     list: () => import("./commands/handlers/session/list"),
+    open: () => import("./commands/handlers/session/open"),
     delete: () => import("./commands/handlers/session/delete"),
     export: () => import("./commands/handlers/session/export"),
     import: () => import("./commands/handlers/session/import"),

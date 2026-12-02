@@ -4,7 +4,7 @@ import { Permission } from "@opencode/schema/permission"
 import { artifactKind, artifactMime } from "@opencode/util/artifact"
 import { Model } from "@opencode/schema/model"
 import { Worktree } from "@opencode/schema/worktree"
-import { Effect, Layer, Option, Predicate, Schema } from "effect"
+import { Context, Effect, Layer, Option, Predicate, Schema } from "effect"
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SERVER } from "./app"
@@ -16,6 +16,7 @@ import {
   MockPtyFeatureUnsupported,
   MockPtyNotFound,
   MockServiceUnavailable,
+  MockSessionNotFound,
   MockShellNotFound,
   MockUnauthorized,
   MockUnsupported,
@@ -395,6 +396,7 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
         headers: route.request().headers(),
         body: body ? Uint8Array.from(body) : undefined,
       }),
+      Context.empty(),
     )
 
     const payload = Buffer.from(await response.arrayBuffer())
@@ -1261,7 +1263,7 @@ function mockHandlers(
 
             return session
               ? Effect.succeed({ data: currentSession(session, config.directory) })
-              : Effect.fail(new MockNotFound({ message: "Session not found" }))
+              : Effect.fail(new MockSessionNotFound({ sessionID: ctx.params.sessionID, message: "Session not found" }))
           }),
         sessionRemove: () => noContent,
         sessionShell: () => noContent,

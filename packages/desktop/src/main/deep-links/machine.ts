@@ -39,6 +39,7 @@ export type DeepLinkCommand =
       readonly urls: readonly string[]
     }
   | { readonly type: "window.focus"; readonly windowID: string }
+  | { readonly type: "window.restore" }
 
 export type DeepLinkTransition = {
   readonly state: DeepLinkState
@@ -59,7 +60,7 @@ export function transitionDeepLinks(state: DeepLinkState, event: DeepLinkEvent):
 
       return {
         state: next.state,
-        commands: focus ? [...next.commands, { type: "window.focus", windowID: focus }] : next.commands,
+        commands: focus ? [...next.commands, { type: "window.focus", windowID: focus }] : [{ type: "window.restore" }],
       }
     }
 

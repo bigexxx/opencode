@@ -11,7 +11,7 @@ import { sendMenuCommand } from "../native/menu"
 import { onNativeTranslations } from "../native/translations"
 import { DesktopStorage } from "../storage"
 import { safeWebContentsOrigin } from "../windows/state"
-import { getLastFocusedWindow, mainWindows } from "../windows"
+import { getLastFocusedWindow, getMainWindows, mainWindows } from "../windows"
 import type { Scope } from "@opencode/plugin/gui/host"
 import { marks } from "./marks"
 import {
@@ -104,7 +104,14 @@ const runtime = Layer.effect(
       win.focus()
     }
 
-    const deepLinks = yield* DeepLinks.make(focusWindow)
+    let windowsWired = false
+
+    const activate = () => {
+      // Cold startup restores the initial windows itself. Later a URL may arrive without a Dock activation.
+      if (windowsWired && restoresWindows(driver.state()) && !getMainWindows().length) restoreWindows()
+    }
+
+    const deepLinks = yield* DeepLinks.make(focusWindow, activate)
 
     // A development build's jump list would start Electron without the app, so only installed builds set one.
     if (process.platform === "win32" && app.isPackaged) {
@@ -183,14 +190,6 @@ const runtime = Layer.effect(
     const windowAllClosed = () => {
       if (quitsWhenAllWindowsClosed(driver.state(), process.platform)) app.quit()
     }
-
-    const activate = () => {
-      if (!restoresWindows(driver.state())) return
-
-      if (BrowserWindow.getAllWindows().length === 0) restoreWindows()
-    }
-
-    let windowsWired = false
 
     app.on("second-instance", secondInstance)
     app.on("open-url", openUrl)

@@ -13,6 +13,8 @@ const oauthB = "opencode://console/authorized?window=b"
 
 const project = "opencode://open?project=/repo"
 
+const session = "opencode://open-session?sessionID=ses_existing"
+
 // Folds events through the machine and keeps the commands of each step.
 function replay(events: readonly DeepLinkEvent[], from = createDeepLinkState()) {
   return events.reduce<{ state: DeepLinkState; commands: (readonly DeepLinkCommand[])[] }>(
@@ -35,11 +37,11 @@ describe("deep link delivery", () => {
     const live = replay([
       ...ready("a", 1),
       { type: "window.focused", windowID: "a" },
-      { type: "links.received", urls: [oauth, project] },
+      { type: "links.received", urls: [oauth, session] },
     ])
 
     expect(live.commands.at(-1)).toEqual([
-      { type: "links.deliver", windowID: "a", clientID: 1, attempt: 1, urls: [oauth, project] },
+      { type: "links.deliver", windowID: "a", clientID: 1, attempt: 1, urls: [oauth, session] },
       { type: "window.focus", windowID: "a" },
     ])
 
@@ -58,13 +60,19 @@ describe("deep link delivery", () => {
     expect(after.state.links).toEqual([])
   })
 
-  test("queues a link until the first window is ready", () => {
-    const result = replay([{ type: "links.received", urls: [project] }, { type: "window.opened", windowID: "a" }])
-    expect(result.commands.flat()).toEqual([])
-    expect(result.state.links).toEqual([{ status: "queued", url: project, target: undefined }])
+  test("after the last window closes, a link requests a window and waits for its renderer", () => {
+    const result = replay([
+      ...ready("previous", 2),
+      { type: "window.closed", windowID: "previous" },
+      { type: "links.received", urls: [session] },
+      { type: "window.opened", windowID: "a" },
+    ])
+
+    expect(result.commands.flat()).toEqual([{ type: "window.restore" }])
+    expect(result.state.links).toEqual([{ status: "queued", url: session, target: undefined }])
 
     expect(transitionDeepLinks(result.state, { type: "window.ready", windowID: "a", clientID: 1 }).commands).toEqual([
-      { type: "links.deliver", windowID: "a", clientID: 1, attempt: 1, urls: [project] },
+      { type: "links.deliver", windowID: "a", clientID: 1, attempt: 1, urls: [session] },
     ])
   })
 

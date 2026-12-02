@@ -15,7 +15,7 @@ export interface Interface {
 }
 
 /** Routes deep links to app windows through the delivery machine for as long as the caller's scope lives. */
-export const make = Effect.fn("DeepLinks.make")(function* (focus: (win: BrowserWindow | null) => void) {
+export const make = Effect.fn("DeepLinks.make")(function* (focus: (win: BrowserWindow | null) => void, restore: () => void) {
   let state = createDeepLinkState()
 
   const dispatch = (event: DeepLinkEvent): void => {
@@ -23,6 +23,8 @@ export const make = Effect.fn("DeepLinks.make")(function* (focus: (win: BrowserW
     // Commit before running commands: focusing a window dispatches its focus event synchronously.
     state = next.state
     next.commands.forEach((command) => {
+      if (command.type === "window.restore") return restore()
+
       if (command.type === "window.focus") return focus(getWindowByID(command.windowID))
       const win = getWindowByID(command.windowID)
       const opened = new DeepLinksOpened({ attempt: command.attempt, urls: command.urls })

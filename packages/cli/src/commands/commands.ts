@@ -472,6 +472,15 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       description: "Manage sessions",
       globalFlags: ServerFlags,
       commands: [
+        Spec.make("open", {
+          description: "Open an existing session in OpenCode Desktop",
+          params: {
+            sessionID: Argument.String("sessionID").pipe(
+              Argument.withDescription("Session ID (defaults to OPENCODE_SESSION_ID)"),
+              Argument.optional,
+            ),
+          },
+        }),
         Spec.make("list", {
           description: "List top-level sessions in the current project, newest first",
           params: {

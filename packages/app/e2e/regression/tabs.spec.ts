@@ -19,7 +19,7 @@ import { mockServers } from "../utils/mock-server"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { fileNode, mockWorkspace, openSession } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
-import { openWithDirection } from "../utils/direction"
+import { openWithDeepLinks, openWithDirection } from "../utils/direction"
 
 const a = { id: "ses_tab_a", title: "Tab A session" }
 
@@ -28,6 +28,32 @@ const b = { id: "ses_tab_b", title: "Tab B session" }
 const c = { id: "ses_tab_c", title: "Tab C session" }
 
 test.use({ serviceWorkers: "block" })
+
+test("an open-session link opens the requested chat on startup and selects it on repeat", async ({ page }) => {
+  const directory = "C:/OpenCode/deep-links"
+  const id = "ses_handoff"
+  const other = "ses_handoff_other"
+
+  await mockWorkspace(page, {
+    name: "deep-links",
+    directory,
+    sessions: [{ id, title: "Requested chat" }, { id: other, title: "Other chat" }],
+    seed: { tabs: [{ session: other, server: "sidecar" }] },
+  })
+
+  const send = await openWithDeepLinks(page, `opencode://open-session?sessionID=${id}`)
+  await expectSessionTitle(page, "Requested chat")
+
+  const tabs = page.locator("[data-titlebar-tab-slot]")
+
+  await tabs.locator(`a[href="${sessionHref(other, "sidecar")}"]`).click()
+  await expectSessionTitle(page, "Other chat")
+  await send(`opencode://open-session?sessionID=${id}`)
+  await expectSessionTitle(page, "Requested chat")
+  await send("opencode://open-session?sessionID=ses_missing")
+  await expect(page.getByText("Session ses_missing was not found on this server.")).toBeVisible()
+  await expect(tabs).toHaveCount(2)
+})
 
 test("recently closed shows ten sessions and searches older closures in close order", async ({ page }) => {
   const sessions = Array.from({ length: 100 }, (_, index) => ({

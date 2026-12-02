@@ -53,6 +53,7 @@ const description = (shell?: string, codeMode = false) =>
     // Code Mode has no background parameter.
     ...(codeMode ? [] : ["Background commands return immediately, and you will be notified when they complete."]),
     "The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
+    "When the user asks to open a session in OpenCode Desktop on this computer, run `opencode session open <sessionID>` or omit the ID for the current session. This sends a request to Desktop; it does not confirm the chat has loaded.",
   ].join(" ")
 
 const timeoutInput = (foreground: number) =>

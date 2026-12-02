@@ -15,13 +15,33 @@ import { useCommand } from "../../src/shell/commands/command"
  * mounts only when "Start app" is pressed, over its preloaded route, as the desktop shell mounts it once its server is up.
  * One plugin's load also waits for "Finish startup", so the attachment can mount before the routes render.
  */
-export function mount(input: { server: string; route: string; direction: Direction; held?: boolean }) {
+export function mount(input: { server: string; route: string; direction: Direction; held?: boolean; deepLinks?: string[] }) {
   const root = document.getElementById("root")
 
   if (!root) throw new Error("Missing fixture root")
   const history = createMemoryHistory()
   history.set({ value: input.route, replace: true, scroll: false })
-  const server: ServerConnection.Http = { type: "http", http: { url: input.server } }
+
+  const server: ServerConnection.Http | ServerConnection.Sidecar = input.deepLinks
+    ? { type: "sidecar", variant: "base", http: { url: input.server } }
+    : { type: "http", http: { url: input.server } }
+
+  const platform = createWebPlatform("test").platform
+  const initial = input.deepLinks
+
+  if (initial) {
+    platform.onDeepLinks = (listener) => {
+      const deliver = (event: Event) => {
+        if (event instanceof CustomEvent) listener(event.detail)
+      }
+
+      window.addEventListener("fixture.deep-links", deliver)
+      listener(initial)
+
+      return () => window.removeEventListener("fixture.deep-links", deliver)
+    }
+  }
+
   const [started, setStarted] = createSignal(!input.held)
   const [finished, setFinished] = createSignal(false)
   const held = Promise.withResolvers<void>()
@@ -94,7 +114,7 @@ export function mount(input: { server: string; route: string; direction: Directi
 
   render(
     () => (
-      <PlatformProvider value={createWebPlatform("test").platform}>
+      <PlatformProvider value={platform}>
         <AppBaseProviders locale="en">
           <Startup />
         </AppBaseProviders>

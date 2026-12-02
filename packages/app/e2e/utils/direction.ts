@@ -5,6 +5,17 @@ export async function openWithDirection(page: Page, route: string, direction: "l
   await page.goto(`/e2e/utils/app-direction.html?${new URLSearchParams({ server: SERVER, route, direction })}`)
 }
 
+export async function openWithDeepLinks(page: Page, initial: string) {
+  const query = new URLSearchParams({ server: SERVER, route: "/", direction: "ltr", deepLink: initial })
+
+  await page.goto(`/e2e/utils/app-direction.html?${query}`)
+
+  return (url: string) =>
+    page.evaluate((link) => {
+      window.dispatchEvent(new CustomEvent("fixture.deep-links", { detail: [link] }))
+    }, url)
+}
+
 /**
  * Opens the app at a route as the desktop shell starts it: the window's plugins run at once, and the app interface
  * mounts over the preloaded route only when `start` runs, as it does once the desktop's server is up. One plugin
