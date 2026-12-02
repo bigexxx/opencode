@@ -33,6 +33,7 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { LocationActivity } from "@opencode/core/location-activity"
 import { Identity } from "@opencode/core/machine/identity"
 import { Machines } from "@opencode/core/machine/machines"
+import { SessionSearch } from "@opencode/core/session/search"
 import { SessionSearchBuild } from "@opencode/core/session/search-build"
 import { ModelsDev } from "@opencode/core/models-dev"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
@@ -98,6 +99,8 @@ const applicationServiceNodes = [
   // Started with the server, so its leader election and polling resume jobs even before anyone calls the video API.
   VideoGeneration.node,
   SessionSearchBuild.node,
+  // Read by the session search route.
+  SessionSearch.node,
   Workspace.node,
   // The machine list: where a carrier hands over the workers dialing in from other computers.
   Machines.node,

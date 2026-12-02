@@ -1,6 +1,6 @@
 export * as SessionSearch from "./search.js"
 
-import { and, asc, desc, eq, gt, inArray, isNull, lt, sql, type SQL } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql, type SQL } from "drizzle-orm"
 import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { optional } from "@opencode/schema/schema"
@@ -9,9 +9,11 @@ import { Session } from "@opencode/schema/session"
 import type { Tool } from "@opencode/schema/tool"
 import { Database } from "../database/database.js"
 import { SessionHistory } from "./history.js"
+import { fromRow } from "./info.js"
 import { SessionMessage } from "./message.js"
 import { SessionSearchIndex } from "./search-index.js"
 import { SessionMessageTable, SessionTable } from "./sql.js"
+import { SessionStore } from "./store.js"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -20,6 +22,14 @@ const SNIPPET_CONTEXT = 120
 /** Characters of a tool's input shown in its one-line summary. Full text goes through the tool output limit. */
 const TOOL_SUMMARY_INPUT = 120
 const MAX_MATCHES_PER_SESSION = 3
+/** Hits a search box ranks before rolling them up into root sessions. */
+const FIND_HIT_LIMIT = 400
+/** Bounds the walk from a subagent to its root, in case a parent link ever loops. */
+const MAX_SUBAGENT_DEPTH = 32
+/** A shorter last word is matched whole: a one- or two-letter prefix matches most of the index. */
+const MIN_PREFIX_LENGTH = 3
+/** A search box shows a snippet on one line, so the match comes soon after its start. */
+const FIND_SNIPPET_CONTEXT = { before: 40, after: 200 }
 
 const VISIBLE_TYPES = ["user", "assistant", "compaction", "shell", "synthetic", "skill"] as const
 const VISIBLE_WITH_SYSTEM = [...VISIBLE_TYPES, "system"] as const
@@ -142,9 +152,47 @@ export interface ReadInput {
   readonly full?: boolean
 }
 
+export interface FindInput {
+  readonly query: string
+  /** Archived root sessions instead of unarchived ones. */
+  readonly archived?: boolean
+  /** Only root sessions in exactly this directory, as `session.list` filters it. */
+  readonly directory?: string
+  readonly limit?: number
+}
+
+/** `ready` once the index covers all history, `building` while it fills in, `unavailable` without one. */
+export type IndexStatus = "ready" | "building" | "unavailable"
+
+export interface FindMatch {
+  /** The session whose title or message matched: the result's own session or one of its subagents. */
+  readonly sessionID: Session.ID
+  readonly messageID?: SessionMessage.ID
+  readonly type: "title" | "user" | "assistant" | "compaction"
+  readonly time: DateTime.Utc
+  readonly snippet: string
+}
+
+export interface FindResult {
+  readonly session: Session.Info
+  readonly matches: ReadonlyArray<FindMatch>
+}
+
+export interface FindOutput {
+  readonly index: IndexStatus
+  readonly results: ReadonlyArray<FindResult>
+}
+
 export interface Interface {
   readonly search: (input?: SearchInput) => Effect.Effect<SearchOutput, IndexUnavailableError>
   readonly read: (input: ReadInput) => Effect.Effect<ReadOutput, SessionNotFoundError | MessageNotFoundError>
+  /**
+   * Finds root sessions for a search box. Sessions whose titles, messages or summaries, their subagents' included,
+   * contain every word come newest first; when none has them all, those with some of them come most relevant first.
+   * Each carries the snippets that matched. Titles containing the query inside a word follow, newest first. The last
+   * word also matches as a prefix, so results follow the typing. Without an index only titles match.
+   */
+  readonly find: (input: FindInput) => Effect.Effect<FindOutput>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionSearch") {}
@@ -164,7 +212,11 @@ export const layer = Layer.effect(
       return yield* readSession(db, input)
     })
 
-    return Service.of({ search, read })
+    const find = Effect.fn("SessionSearch.find")(function* (input: FindInput) {
+      return yield* findSessions(db, input)
+    })
+
+    return Service.of({ search, read, find })
   }),
 )
 
@@ -265,16 +317,12 @@ const searchSessions = Effect.fnUntraced(function* (
     ),
   )
 
-  const messageIDs = Array.from(grouped.entries()).flatMap(([sessionID, sources]) =>
-    sources.flatMap((source) => (source === sessionID ? [] : [SessionMessage.ID.make(source)])),
+  const messageMap = yield* decodeMessages(
+    db,
+    Array.from(grouped.entries()).flatMap(([sessionID, sources]) =>
+      sources.flatMap((source) => (source === sessionID ? [] : [SessionMessage.ID.make(source)])),
+    ),
   )
-  const messageRows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(inArray(SessionMessageTable.id, messageIDs))
-    .all()
-    .pipe(Effect.orDie)
-  const messageMap = new Map((yield* decodeWindowRows(db, messageRows)).map((decoded) => [decoded.row.id, decoded] as const))
 
   const results: SearchResult[] = []
   for (const [sessionID, sources] of grouped) {
@@ -308,6 +356,255 @@ const searchSessions = Effect.fnUntraced(function* (
   }
 
   return { results }
+})
+
+const findSessions = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  input: FindInput,
+): Effect.fn.Return<FindOutput> {
+  const query = input.query.trim()
+  const limit = clamp(input.limit ?? 20, 1, 50)
+  const scope = and(
+    input.archived ? isNotNull(SessionTable.time_archived) : isNull(SessionTable.time_archived),
+    input.directory === undefined ? undefined : eq(SessionTable.directory, input.directory),
+  )
+  const state = yield* SessionSearchIndex.state(db)
+  const index: IndexStatus = !SessionSearchIndex.current(state)
+    ? "unavailable"
+    : state.status === "done"
+      ? "ready"
+      : "building"
+  if (!query) return { index, results: [] }
+
+  const ranked = index === "unavailable" ? [] : yield* rankRootSessions(db, { query, scope, limit })
+  if (ranked.length >= limit) return { index, results: ranked }
+
+  // Titles that contain the query inside a word, or every title match while there is no index.
+  const found = new Set<string>(ranked.map((result) => result.session.id))
+  const titled = yield* db
+    .select()
+    .from(SessionTable)
+    .where(
+      and(isNull(SessionTable.parent_id), scope, sql`${SessionTable.title} GLOB ${SessionStore.titlePattern(query)}`),
+    )
+    .orderBy(desc(SessionTable.time_updated), desc(SessionTable.id))
+    .limit(limit)
+    .all()
+    .pipe(Effect.orDie)
+
+  return {
+    index,
+    results: [
+      ...ranked,
+      ...titled.filter((row) => !found.has(row.id)).map((row) => ({ session: fromRow(row), matches: [] })),
+    ].slice(0, limit),
+  }
+})
+
+/**
+ * Root sessions whose title or messages, their subagents' included, contain every word, newest first. When no session
+ * has them all, the sessions with some of them, most relevant first. Each comes with its best-matching snippets.
+ */
+const rankRootSessions = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  input: { readonly query: string; readonly scope: SQL | undefined; readonly limit: number },
+) {
+  const folded = SessionSearchIndex.foldText(input.query)
+  const terms = plainTerms(folded)
+  if (terms.length === 0) return []
+  const words = terms.map((term, index) =>
+    index === terms.length - 1 && Array.from(term).length >= MIN_PREFIX_LENGTH ? `"${term}"*` : `"${term}"`,
+  )
+  const anyWord = words.join(" OR ")
+  // Typed FTS syntax is one expression; when it does not parse, the words are searched as plain words.
+  const typed = hasFtsSyntax(folded) ? yield* matchingSessions(db, folded) : undefined
+  const expression = typed ? folded : anyWord
+  const perWord = typed
+    ? [typed]
+    : yield* Effect.forEach(words, (word) => matchingSessions(db, word).pipe(Effect.map((ids) => ids ?? [])))
+  const roots = yield* rootSessions(db, Array.from(new Set(perWord.flat())))
+  const everyWord = perWord
+    .map((ids) => new Set(ids.flatMap((id) => roots.get(id) ?? [])))
+    .reduce((all, next) => new Set([...all].filter((id) => next.has(id))))
+
+  const newest =
+    everyWord.size === 0
+      ? []
+      : yield* db
+          .select()
+          .from(SessionTable)
+          .where(
+            and(
+              inArray(
+                SessionTable.id,
+                Array.from(everyWord, (id) => Session.ID.make(id)),
+              ),
+              input.scope,
+            ),
+          )
+          .orderBy(desc(SessionTable.time_updated), desc(SessionTable.id))
+          .limit(input.limit)
+          .all()
+          .pipe(Effect.orDie)
+  if (newest.length > 0) {
+    const shown = new Set<string>(newest.map((row) => row.id))
+    const hits = yield* rankedHits(
+      db,
+      expression,
+      Array.from(roots).flatMap(([session, root]) => (shown.has(root) ? [session] : [])),
+    )
+    return yield* describeRoots(db, newest, hits, roots, input.query)
+  }
+  if (typed || terms.length === 1) return []
+
+  // No session has every word: the sessions with the most relevant partial matches.
+  const hits = yield* rankedHits(db, anyWord)
+  const hitRoots = yield* rootSessions(db, Array.from(new Set(hits.map((hit) => hit.session_id))))
+  const order = Array.from(new Set(hits.flatMap((hit) => hitRoots.get(hit.session_id) ?? [])))
+  if (order.length === 0) return []
+  const rows = new Map(
+    (yield* db
+      .select()
+      .from(SessionTable)
+      .where(
+        and(
+          inArray(
+            SessionTable.id,
+            order.map((id) => Session.ID.make(id)),
+          ),
+          input.scope,
+        ),
+      )
+      .all()
+      .pipe(Effect.orDie)).map((row) => [row.id, row] as const),
+  )
+  const relevant = order.flatMap((id) => rows.get(Session.ID.make(id)) ?? []).slice(0, input.limit)
+  return yield* describeRoots(db, relevant, hits, hitRoots, input.query)
+})
+
+/** The sessions with a title or message matching `expression`, or undefined when it does not parse. */
+const matchingSessions = (db: DatabaseService, expression: string) =>
+  db
+    .all<{ session_id: string }>(sql`
+      SELECT DISTINCT d.session_id AS session_id
+      FROM session_search
+      JOIN session_search_document AS d ON d.id = session_search.rowid
+      WHERE session_search MATCH ${expression}
+    `)
+    .pipe(
+      Effect.map((rows) => rows.map((row) => row.session_id)),
+      Effect.catch((error) => (SessionSearchIndex.isQueryError(error) ? Effect.succeed(undefined) : Effect.die(error))),
+    )
+
+/** Each session's root session, through any chain of subagents. */
+const rootSessions = (db: DatabaseService, ids: ReadonlyArray<string>) =>
+  ids.length === 0
+    ? Effect.succeed(new Map<string, string>())
+    : db
+        .all<{ start: string; root: string }>(sql`
+          WITH RECURSIVE chain(start, id, parent_id, depth) AS (
+            SELECT id, id, parent_id, 0 FROM session_v2 WHERE id IN (${sql.join(
+              ids.map((id) => sql`${id}`),
+              sql`, `,
+            )})
+            UNION ALL
+            SELECT chain.start, parent.id, parent.parent_id, chain.depth + 1
+            FROM session_v2 AS parent JOIN chain ON parent.id = chain.parent_id
+            WHERE chain.depth < ${MAX_SUBAGENT_DEPTH}
+          )
+          SELECT start, id AS root FROM chain WHERE parent_id IS NULL
+        `)
+        .pipe(
+          Effect.orDie,
+          Effect.map((rows) => new Map(rows.map((row) => [row.start, row.root] as const))),
+        )
+
+/**
+ * Titles and messages matching `expression`, most relevant first: within `sessions`, or the best {@link FIND_HIT_LIMIT}
+ * of all. Ranking inside the subquery looks up documents only for the hits it keeps.
+ */
+const rankedHits = (db: DatabaseService, expression: string, sessions?: ReadonlyArray<string>) =>
+  db
+    .all<{ source_id: string; session_id: string }>(sql`
+      SELECT d.source_id AS source_id, d.session_id AS session_id
+      FROM (
+        SELECT rowid AS id, bm25(session_search, 3.0, 2.0, 1.5, 1.0) AS score
+        FROM session_search
+        WHERE session_search MATCH ${expression}
+        ${sessions ? sql`` : sql`ORDER BY score LIMIT ${FIND_HIT_LIMIT}`}
+      ) AS hit
+      JOIN session_search_document AS d ON d.id = hit.id
+      ${sessions ? sql`WHERE d.session_id IN (${sql.join(sessions.map((id) => sql`${id}`), sql`, `)})` : sql``}
+      ORDER BY hit.score
+    `)
+    .pipe(Effect.catch((error) => (SessionSearchIndex.isQueryError(error) ? Effect.succeed([]) : Effect.die(error))))
+
+/** Results for root `rows` in their order, each with up to three of its best `hits` as snippets. */
+const describeRoots = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  rows: ReadonlyArray<typeof SessionTable.$inferSelect>,
+  hits: ReadonlyArray<{ readonly source_id: string; readonly session_id: string }>,
+  roots: ReadonlyMap<string, string>,
+  query: string,
+) {
+  const grouped = new Map<string, { source: string; session: string }[]>(rows.map((row) => [row.id, []]))
+  for (const hit of hits) {
+    const sources = grouped.get(roots.get(hit.session_id) ?? "")
+    if (sources && sources.length < MAX_MATCHES_PER_SESSION && !sources.some((item) => item.source === hit.source_id))
+      sources.push({ source: hit.source_id, session: hit.session_id })
+  }
+  const sources = Array.from(grouped.values()).flat()
+  const titled = sources.flatMap((item) => (item.source === item.session ? [Session.ID.make(item.session)] : []))
+  const titles = new Map(
+    (titled.length === 0
+      ? []
+      : yield* db
+          .select({ id: SessionTable.id, title: SessionTable.title, time_created: SessionTable.time_created })
+          .from(SessionTable)
+          .where(inArray(SessionTable.id, titled))
+          .all()
+          .pipe(Effect.orDie)
+    ).map((row) => [row.id, row] as const),
+  )
+  const messages = yield* decodeMessages(
+    db,
+    sources.flatMap((item) => (item.source === item.session ? [] : [SessionMessage.ID.make(item.source)])),
+  )
+
+  return rows.map(
+    (row): FindResult => ({
+      session: fromRow(row),
+      matches: (grouped.get(row.id) ?? []).flatMap((source): FindMatch[] => {
+        const sessionID = Session.ID.make(source.session)
+        if (source.source === source.session) {
+          const session = titles.get(sessionID)
+          if (!session?.title) return []
+          return [
+            {
+              sessionID,
+              type: "title",
+              time: DateTime.makeUnsafe(session.time_created),
+              snippet: makeSnippet(session.title, query, FIND_SNIPPET_CONTEXT),
+            },
+          ]
+        }
+        const decoded = messages.get(SessionMessage.ID.make(source.source))
+        const type = decoded?.message.type
+        if (!decoded || (type !== "user" && type !== "assistant" && type !== "compaction")) return []
+        const text = extractIndexedText(decoded.message)
+        if (!text) return []
+        return [
+          {
+            sessionID,
+            messageID: decoded.row.id,
+            type,
+            time: DateTime.makeUnsafe(decoded.row.time_created),
+            snippet: makeSnippet(text, query, FIND_SNIPPET_CONTEXT),
+          },
+        ]
+      }),
+    }),
+  )
 })
 
 /**
@@ -413,6 +710,18 @@ const decodeWindowRows = (db: DatabaseService, rows: ReadonlyArray<typeof Sessio
       Effect.orElseSucceed(() => []),
     ),
   ).pipe(Effect.map((decoded): DecodedRow[] => decoded.flat()))
+
+const decodeMessages = (db: DatabaseService, ids: ReadonlyArray<SessionMessage.ID>) =>
+  db
+    .select()
+    .from(SessionMessageTable)
+    .where(inArray(SessionMessageTable.id, [...ids]))
+    .all()
+    .pipe(
+      Effect.orDie,
+      Effect.flatMap((rows) => decodeWindowRows(db, rows)),
+      Effect.map((decoded) => new Map(decoded.map((entry) => [entry.row.id, entry] as const))),
+    )
 
 function formatReadOutput(
   session: typeof SessionTable.$inferSelect,
@@ -588,21 +897,22 @@ function hasFtsSyntax(query: string) {
 }
 
 function plainOrQuery(folded: string) {
-  const terms = folded
-    .split(/\s+/)
-    .flatMap((raw) => {
-      const cleaned = raw.replaceAll('"', "")
-      if (!/[\p{L}\p{N}]/u.test(cleaned)) return []
-      return [`"${cleaned}"`]
-    })
-  return terms.length > 0 ? terms.join(" OR ") : undefined
+  const terms = plainTerms(folded)
+  return terms.length > 0 ? terms.map((term) => `"${term}"`).join(" OR ") : undefined
+}
+
+function plainTerms(folded: string) {
+  return folded.split(/\s+/).flatMap((raw) => {
+    const cleaned = raw.replaceAll('"', "")
+    return /[\p{L}\p{N}]/u.test(cleaned) ? [cleaned] : []
+  })
 }
 
 /**
  * Normalizes `text` the same way FTS5 + `Folds` index it while keeping a map back to original character offsets,
  * so the returned excerpt centers on accented or stemmed matches while preserving the original spelling.
  */
-function makeSnippet(text: string, query: string) {
+function makeSnippet(text: string, query: string, context = { before: SNIPPET_CONTEXT, after: SNIPPET_CONTEXT }) {
   const { normalized, offsets } = normalizeWithOffsets(text)
   const terms = Array.from(
     new Set(
@@ -620,8 +930,11 @@ function makeSnippet(text: string, query: string) {
           .map((term) => normalized.indexOf(stemPrefix(term)))
           .find((at) => at >= 0)
   const origin = stemmed !== undefined ? (offsets[stemmed] ?? 0) : 0
-  const start = Math.max(0, origin - SNIPPET_CONTEXT)
-  const end = Math.min(text.length, origin + SNIPPET_CONTEXT)
+  const cut = Math.max(0, origin - context.before)
+  // A short lead-in starts at a word, so it does not open with a fragment.
+  const space = cut > 0 ? text.slice(cut, origin).search(/\s/) : -1
+  const start = space >= 0 ? cut + space + 1 : cut
+  const end = Math.min(text.length, origin + context.after)
   const body = text.slice(start, end).replace(/\s+/g, " ").trim()
   return `${start > 0 ? "…" : ""}${body}${end < text.length ? "…" : ""}`
 }

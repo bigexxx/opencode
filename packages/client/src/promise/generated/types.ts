@@ -697,6 +697,14 @@ export type SessionStatsTools =
   | { mode: "summary"; totals: SessionStatsToolTotals }
   | { mode: "detail"; totals: SessionStatsToolTotals; usage: Array<SessionStatsToolUsage> }
 
+export type SessionSearchMatch = {
+  sessionID: SessionID
+  messageID?: SessionMessageID | null
+  type: "title" | "user" | "assistant" | "compaction"
+  time: number
+  snippet: string
+}
+
 export type InstructionEntryInfo = { key: InstructionEntryKey; value: JsonValue }
 
 export type InstructionEntrySnapshot = Array<{ key: InstructionEntryKey; value: JsonValue; removed: boolean }>
@@ -2808,6 +2816,8 @@ export type SessionsResponse = {
   cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
 }
 
+export type SessionSearchResult = { session: SessionInfo; matches: Array<SessionSearchMatch> }
+
 export type AutomationInfo = {
   id: AutomationID
   name: string
@@ -2886,6 +2896,8 @@ export type GenerateVideoGetResponse = { data: GenerateVideoJob }
 export type GenerateDecisionsResponse = { data: GenerateDecisionResult }
 
 export type FormInfo1 = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata1; fields: FormFields1 }
+
+export type SessionSearchResponse = { index: "ready" | "building" | "unavailable"; data: Array<SessionSearchResult> }
 
 export type SessionMessageInfo =
   | SessionMessageAgentSelected
@@ -3971,6 +3983,15 @@ export type ExperimentalSessionStatsInput = {
 }
 
 export type ExperimentalSessionStatsOutput = { data: SessionStatsInfo }["data"]
+
+export type ExperimentalSessionSearchInput = {
+  readonly query: string
+  readonly limit?: number | undefined
+  readonly archived?: boolean | undefined
+  readonly directory?: string | undefined
+}
+
+export type ExperimentalSessionSearchOutput = SessionSearchResponse
 
 export type ExperimentalSessionImportInput = {
   readonly info: {

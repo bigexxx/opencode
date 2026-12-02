@@ -7,7 +7,7 @@ import { TokenUsage } from "@opencode/schema/token-usage"
 import { Money } from "@opencode/schema/money"
 import { InstructionEntry } from "@opencode/schema/instruction-entry"
 import { Project } from "@opencode/schema/project"
-import { DateTimeUtcFromMillis, NonNegativeInt, PositiveInt } from "@opencode/schema/schema"
+import { AbsolutePath, DateTimeUtcFromMillis, NonNegativeInt, PositiveInt } from "@opencode/schema/schema"
 import { Event } from "@opencode/schema/event"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
 import { Context, Schema, SchemaGetter, Struct } from "effect"
@@ -111,6 +111,21 @@ const BooleanFromString = Schema.Literals(["true", "false"]).pipe(
 export const SessionsCursor = Session.ListCursor
 export type SessionsCursor = Session.ListCursor
 
+const SessionSearchMatch = Schema.Struct({
+  sessionID: Session.ID.annotate({ description: "The session whose text matched: the result's session or a subagent." }),
+  messageID: SessionMessage.ID.pipe(Schema.optional),
+  type: Schema.Literals(["title", "user", "assistant", "compaction"]),
+  time: DateTimeUtcFromMillis,
+  snippet: Schema.String,
+}).annotate({ identifier: "SessionSearch.Match" })
+
+const SessionSearchResult = Schema.Struct({
+  session: PublicSessionInfo,
+  matches: Schema.Array(SessionSearchMatch).annotate({
+    description: "Up to three best matches. Empty when only the title contains the query inside a word.",
+  }),
+}).annotate({ identifier: "SessionSearch.Result" })
+
 export const SessionsQuery = Schema.Struct({
   limit: Schema.NumberFromString.pipe(Schema.decodeTo(PositiveInt), Schema.optional).annotate({
     description: "Maximum number of sessions to return. Defaults to the newest 50 sessions.",
@@ -160,6 +175,36 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           identifier: "experimental.session.stats",
           summary: "Get session statistics",
           description: "Aggregate local session activity, usage, and tool reliability for a time range.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.get("session.search", "/api/experimental/session/search", {
+        query: Schema.Struct({
+          query: Schema.String.annotate({ description: "Words to find. The last word also matches as a prefix." }),
+          limit: Schema.NumberFromString.pipe(Schema.decodeTo(PositiveInt), Schema.optional).annotate({
+            description: "Maximum number of sessions to return. Defaults to 20, at most 50.",
+          }),
+          archived: BooleanFromString.pipe(Schema.optional).annotate({
+            description: "Search archived sessions instead of unarchived ones.",
+          }),
+          directory: AbsolutePath.pipe(Schema.optional).annotate({
+            description: "Only sessions in exactly this directory, as session.list filters it.",
+          }),
+        }),
+        success: Schema.Struct({
+          index: Schema.Literals(["ready", "building", "unavailable"]).annotate({
+            description:
+              "The full-text index: ready, still building (older history may be missing), or unavailable (titles only).",
+          }),
+          data: Schema.Array(SessionSearchResult),
+        }).annotate({ identifier: "SessionSearchResponse" }),
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.search",
+          summary: "Search sessions",
+          description:
+            "Find root sessions by their titles and by what was said in them, including in their subagents, with the snippets that matched. Sessions containing every word come newest first; when none does, sessions with some of the words come most relevant first. Sessions whose title contains the query inside a word follow, newest first. Without a full-text index (the sqlite_fts flag builds it), only titles match. Experimental: may change without compatibility guarantees.",
         }),
       ),
     )

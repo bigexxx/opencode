@@ -280,6 +280,87 @@ describe("SessionSearch", () => {
     }),
   )
 
+  it.effect("find matches titles only until the index exists, then ranks root sessions by message content", () =>
+    Effect.gen(function* () {
+      const { db, search, addSession, addMessages, buildIndex } = yield* setup
+      yield* addSession({ id: "plan", title: "Walrus migration plan", updated: NOW - DAY })
+      yield* addSession({ id: "notes", title: "Weekly notes", updated: NOW })
+      yield* addSession({ id: "worker", title: "Explore deploy", parentID: "notes" })
+      yield* addSession({ id: "relogin", title: "Relogin flow", updated: NOW - 2 * DAY })
+      yield* addSession({ id: "old", title: "Archived chat", updated: NOW - 3 * DAY })
+      yield* db
+        .update(SessionTable)
+        .set({ time_archived: NOW })
+        .where(eq(SessionTable.id, ses("old")))
+        .run()
+        .pipe(Effect.orDie)
+      yield* addMessages("plan", [user("p1", "move the walrus herd before winter")])
+      yield* addMessages("worker", [assistant("w1", [textPart("The narwhal deployment failed on staging")])])
+      yield* addMessages("old", [user("o1", "a narwhal question from long ago")])
+
+      const titles = yield* search.find({ query: "WALRUS" })
+      expect(titles.index).toBe("unavailable")
+      expect(titles.results.map((result) => result.session.id)).toEqual([ses("plan")])
+      expect((yield* search.find({ query: "narwhal" })).results).toEqual([])
+
+      yield* SessionSearchIndex.ensure(db)
+      expect((yield* search.find({ query: "walrus" })).index).toBe("building")
+      yield* buildIndex
+
+      // A subagent's text finds its root session, and the last word matches as a prefix while it is typed.
+      const typed = yield* search.find({ query: "staging narwh" })
+      expect(typed.index).toBe("ready")
+      expect(typed.results.map((result) => result.session.id)).toEqual([ses("notes")])
+      expect(typed.results[0]?.matches[0]).toMatchObject({
+        sessionID: ses("worker"),
+        messageID: msg("w1"),
+        type: "assistant",
+      })
+      expect(typed.results[0]?.matches[0]?.snippet).toContain("narwhal deployment")
+
+      const ranked = yield* search.find({ query: "herd walrus" })
+      expect(ranked.results.map((result) => result.session.id)).toEqual([ses("plan")])
+      expect(ranked.results[0]?.matches.map((match) => match.type).toSorted()).toEqual(["title", "user"])
+
+      // Words only match from their start; a title containing the query inside a word still matches.
+      const inside = yield* search.find({ query: "login" })
+      expect(inside.results.map((result) => result.session.id)).toEqual([ses("relogin")])
+      expect(inside.results[0]?.matches).toEqual([])
+
+      expect((yield* search.find({ query: "narwhal", archived: true })).results.map((result) => result.session.id)).toEqual(
+        [ses("old")],
+      )
+      expect((yield* search.find({ query: "walrus", limit: 1 })).results).toHaveLength(1)
+      expect((yield* search.find({ query: "  " })).results).toEqual([])
+    }),
+  )
+
+  it.effect("find lists sessions with every word newest first, else the most relevant partial matches", () =>
+    Effect.gen(function* () {
+      const { search, addSession, addMessages, buildIndex } = yield* setup
+      yield* addSession({ id: "strong", title: "Release work", updated: NOW - 5 * DAY })
+      yield* addSession({ id: "spread", title: "Ops chat", updated: NOW - DAY })
+      yield* addSession({ id: "partial", title: "Fresh chat", updated: NOW })
+      yield* addMessages("strong", [user("s1", "deploy deploy to staging staging staging")])
+      // The words may be in different messages of the same session.
+      yield* addMessages("spread", [user("d1", "we should deploy tonight"), user("d2", "staging is down")])
+      yield* addMessages("partial", [user("f1", "deploy the docs")])
+      yield* buildIndex
+
+      const every = yield* search.find({ query: "deploy staging" })
+      expect(every.results.map((result) => result.session.id)).toEqual([ses("spread"), ses("strong")])
+      expect(every.results[0]?.matches.map((match) => match.messageID).toSorted()).toEqual([msg("d1"), msg("d2")])
+      expect((yield* search.find({ query: "deploy staging", directory: "/project" })).results).toHaveLength(2)
+      expect((yield* search.find({ query: "deploy staging", directory: "/project/sub" })).results).toEqual([])
+
+      const some = yield* search.find({ query: "deploy zebra" })
+      expect(some.results[0]?.session.id).toBe(ses("strong"))
+      expect(some.results.map((result) => result.session.id).toSorted()).toEqual(
+        [ses("partial"), ses("spread"), ses("strong")].toSorted(),
+      )
+    }),
+  )
+
   it.effect("reads windows around messageID, from start/end, across compactions, with cursors and tool detail toggle", () =>
     Effect.gen(function* () {
       const { search, addSession, addMessages, addParts } = yield* setup

@@ -552,6 +552,29 @@ export type ExperimentalSessionStatsOperation<E = never> = (
   input?: ExperimentalSessionStatsInput,
 ) => Effect.Effect<ExperimentalSessionStatsOutput, E>
 
+export type ExperimentalSessionSearchInput = {
+  readonly query: string
+  readonly limit?: number | undefined
+  readonly archived?: boolean | undefined
+  readonly directory?: AbsolutePath | undefined
+}
+export type ExperimentalSessionSearchOutput = {
+  readonly index: "ready" | "building" | "unavailable"
+  readonly data: ReadonlyArray<{
+    readonly session: Session.Info
+    readonly matches: ReadonlyArray<{
+      readonly sessionID: Session.ID
+      readonly messageID?: SessionMessage.ID | undefined
+      readonly type: "title" | "user" | "assistant" | "compaction"
+      readonly time: DateTime.Utc
+      readonly snippet: string
+    }>
+  }>
+}
+export type ExperimentalSessionSearchOperation<E = never> = (
+  input: ExperimentalSessionSearchInput,
+) => Effect.Effect<ExperimentalSessionSearchOutput, E>
+
 export type ExperimentalSessionImportInput = {
   readonly info: Session.Info
   readonly messages: ReadonlyArray<SessionMessage.Info>
@@ -1443,6 +1466,7 @@ export type ExperimentalSessionLogOperation<E = never> = (
 
 export interface ExperimentalSessionApi<E = never> {
   readonly stats: ExperimentalSessionStatsOperation<E>
+  readonly search: ExperimentalSessionSearchOperation<E>
   readonly import: ExperimentalSessionImportOperation<E>
   readonly export: ExperimentalSessionExportOperation<E>
   readonly skill: ExperimentalSessionSkillOperation<E>
