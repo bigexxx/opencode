@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test"
 import { NO_PROVIDER, project, sessionHref } from "./app"
-import { mockOpenCodeServer } from "./mock-server"
+import { mockOpenCodeServer, type MockServerConfig } from "./mock-server"
 import { APP_READY_TIMEOUT } from "./waits"
 
 export const paletteSession = {
@@ -9,6 +9,14 @@ export const paletteSession = {
   directory: "C:/OpenCode/CommandPalette",
   title: "Palette fixture session",
   time: { created: 1700000000000, updated: 1700000000000 },
+}
+
+/** Typed session searches ask the server's full-text route; an empty query still lists recent sessions. */
+export const SESSION_SEARCH_ROUTE = "**/api/experimental/session/search?*"
+
+/** A full-text search answer that lists `sessions` in order, none of them found by their messages. */
+export function sessionSearchAnswer(sessions: object[]) {
+  return { index: "ready", data: sessions.map((session) => ({ session, matches: [] })) }
 }
 
 // Production builds strip DEV-only warnings (such as duplicate command IDs), so CI cannot observe them here.
@@ -36,12 +44,18 @@ export async function openCommandPalette(page: Page, home = false) {
   return { dialog, input, push: mock.push }
 }
 
-export async function openPaletteWorkspace(page: Page, home = false, sessions = [paletteSession]) {
+export async function openPaletteWorkspace(
+  page: Page,
+  home = false,
+  sessions = [paletteSession],
+  sessionSearch?: MockServerConfig["sessionSearch"],
+) {
   const mock = await mockOpenCodeServer(page, {
     directory: paletteSession.directory,
     project: project({ id: paletteSession.projectID, directory: paletteSession.directory, name: "command-palette" }),
     provider: NO_PROVIDER,
     sessions,
+    sessionSearch,
     pageMessages: () => ({ items: [] }),
     findFiles: () => [],
   })

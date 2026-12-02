@@ -1,6 +1,6 @@
 import { getFilename } from "@opencode/util/path"
 import type { Project } from "@/runtime/server/types"
-import type { SessionInfo } from "@opencode/client/promise"
+import type { ExperimentalSessionSearchOutput, SessionInfo } from "@opencode/client/promise"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import { commandPaletteOptions, useCommand, type CommandOption } from "@/shell/commands/command"
@@ -29,6 +29,7 @@ import {
   INITIAL_SESSION_SOURCE_STATE,
   PALETTE_SESSION_DEBOUNCE_MS,
   transitionSessionSource,
+  type SessionSearchFound,
   type SessionSourceEffect,
   type SessionSourceEvent,
 } from "./search-machine"
@@ -49,6 +50,10 @@ export type CommandPaletteEntry = {
   project?: LocalProject
   archived?: number
   updated?: number
+  /** A session's place in its server's full-text results, best first. */
+  rank?: number
+  /** The text that matched a session, when the server searched its messages. */
+  snippet?: string
   setting?: SettingsSearchResult
 }
 
@@ -201,6 +206,7 @@ export function createCommandPaletteModel(props: { filesOnly?: () => boolean; on
     projects: serverCtx.projects.list,
     load: (search, signal) =>
       serverSDK.api.session.list({ parentID: null, search, archived: false, limit: 50 }, { signal }),
+    find: (query, signal) => serverSDK.api.experimental.session.search({ query, limit: 50 }, { signal }),
     get: (sessionID, signal) => serverSDK.api.session.get({ sessionID }, { signal }),
     untitled: () => language.t("command.session.new"),
     category: () => language.t("command.category.session"),
@@ -276,6 +282,8 @@ export function createServerSessionEntries(props: {
   apply?: (sessions: SessionInfo[]) => SessionInfo[]
   projects: () => Project[]
   load: (search: string, signal: AbortSignal) => Promise<{ data: SessionInfo[] }>
+  /** Searches titles and messages, best match first. A server without it falls back to `load`. */
+  find?: (search: string, signal: AbortSignal) => Promise<ExperimentalSessionSearchOutput>
   get: (sessionID: string, signal: AbortSignal) => Promise<SessionInfo>
   untitled: () => string
   category: () => string
@@ -329,11 +337,23 @@ export function createServerSessionEntries(props: {
       const controller = new AbortController()
       current.controller = controller
       const search = effect.query
-      void Promise.all([
+      // An empty query loads the recent sessions, which only the list answers.
+      const find = search ? props.find : undefined
+
+      const titles = () =>
         Promise.try(() => props.load(search, controller.signal)).then(
-          (result) => ({ items: result.data, failed: false }),
-          () => ({ items: [], failed: true }),
-        ),
+          (result) => ({ items: result.data, found: undefined, failed: false }),
+          () => ({ items: [], found: undefined, failed: true }),
+        )
+
+      void Promise.all([
+        find
+          ? Promise.try(() => find(search, controller.signal)).then(
+              (result) => ({ items: result.data.map((item) => item.session), found: foundSnippets(result), failed: false }),
+              // An older server has no full-text route.
+              titles,
+            )
+          : titles(),
         looksLikeSessionID(search)
           ? Promise.try(() => props.get(search, controller.signal)).then(
               (result) => [result],
@@ -350,6 +370,7 @@ export function createServerSessionEntries(props: {
                 sessions: [
                   ...new Map([...exact, ...listed.items].map((session) => [session.id, session] as const)).values(),
                 ],
+                found: listed.found,
               },
         ),
       )
@@ -370,18 +391,18 @@ export function createServerSessionEntries(props: {
 
     // The local collection owns the recent rows, including newly loaded ones.
     if (effect.type === "attempt.resolve")
-      return current.result.resolve(effect.query ? entries([...effect.sessions], effect.query) : [])
+      return current.result.resolve(effect.query ? entries([...effect.sessions], effect.query, effect.found) : [])
 
     current.result.reject(effect.error)
   }
 
   onCleanup(() => dispatch({ type: "disposed" }))
 
-  const entries = (sessions: SessionInfo[], search: string): CommandPaletteEntry[] => {
+  const entries = (sessions: SessionInfo[], search: string, found?: SessionSearchFound): CommandPaletteEntry[] => {
     const projects = props.projects()
     const category = search ? props.category() : props.recentCategory()
 
-    return sessions.flatMap((session) => {
+    return sessions.flatMap((session, index) => {
       if (!!session.time.archived !== !!props.archived) return []
 
       const project = projectForSession(session, projects)
@@ -398,6 +419,8 @@ export function createServerSessionEntries(props: {
           server: props.server,
           project,
           updated: session.time.updated,
+          rank: found ? index : undefined,
+          snippet: found?.snippets.get(session.id),
         },
       ]
     })
@@ -443,6 +466,19 @@ export function createServerSessionEntries(props: {
       return entries(matched, search)
     },
   })
+}
+
+/** The title already shows, so a session's snippet is the first message that matched. */
+function foundSnippets(result: ExperimentalSessionSearchOutput): SessionSearchFound {
+  return {
+    snippets: new Map(
+      result.data.flatMap((item) => {
+        const match = item.matches.find((candidate) => candidate.type !== "title")
+
+        return match ? [[item.session.id, match.snippet] as const] : []
+      }),
+    ),
+  }
 }
 
 /** Sessions this client already has in its data store; the local list search narrows while the server answers. */

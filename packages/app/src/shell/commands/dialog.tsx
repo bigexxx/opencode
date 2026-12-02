@@ -254,18 +254,31 @@ function PaletteSessionRow(props: {
             unread={status.unread() && !status.loading()}
           />
         </div>
-        <div class="command-palette-row-text">
-          <span
-            class="command-palette-title palette-menu-title"
-            dir="auto"
-            classList={{ "opacity-70": !!props.item.archived }}
-          >
-            <SearchHighlight text={props.item.title} />
-          </span>
-          <Show when={props.item.description}>
-            {(description) => (
-              <span class="command-palette-description" dir="auto" classList={{ "opacity-70": !!props.item.archived }}>
-                <SearchHighlight text={description()} />
+        <div class="command-palette-session-text">
+          <div class="command-palette-row-text">
+            <span
+              class="command-palette-title palette-menu-title"
+              dir="auto"
+              classList={{ "opacity-70": !!props.item.archived }}
+            >
+              <SearchHighlight text={props.item.title} />
+            </span>
+            <Show when={props.item.description}>
+              {(description) => (
+                <span
+                  class="command-palette-description"
+                  dir="auto"
+                  classList={{ "opacity-70": !!props.item.archived }}
+                >
+                  <SearchHighlight text={description()} />
+                </span>
+              )}
+            </Show>
+          </div>
+          <Show when={props.item.snippet}>
+            {(snippet) => (
+              <span class="command-palette-snippet" dir="auto">
+                <SearchHighlight text={snippet()} />
               </span>
             )}
           </Show>

@@ -74,6 +74,27 @@
   white-space: nowrap;
 }
 
+.command-palette-session-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* The message text that matched a search, under the session's title. */
+.command-palette-snippet {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  font-weight: 440;
+  line-height: var(--line-height-compact);
+  letter-spacing: 0.05px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .command-palette-meta {
   flex-shrink: 0;
   font-size: 11px;
@@ -213,6 +234,13 @@
       background: var(--v2-overlay-simple-overlay-hover);
       outline: none;
     }
+  }
+
+  /* A session found by its messages shows the matching text on a second line. */
+  &.command-palette [data-slot="search-list-row"]:has(.command-palette-snippet) {
+    height: auto;
+    min-height: 32px;
+    padding-block: 6px;
   }
 
   .palette-menu-title {

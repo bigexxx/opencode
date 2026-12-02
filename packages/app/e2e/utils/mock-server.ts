@@ -80,6 +80,9 @@ export interface MockServerConfig {
   // directory it resolves.
   onLocationGet?: (directory: string) => void
   sessions: MockSession[]
+  // Sessions found by their messages for `GET /api/experimental/session/search`, best first, each with the text that
+  // matched. Titles containing the query follow, as on a server; without it only titles match.
+  sessionSearch?: (input: { query: string; archived: boolean }) => { id: string; snippet: string }[]
   pageMessages: (
     sessionId: string,
     limit: number,
@@ -1222,6 +1225,37 @@ function mockHandlers(
           return Effect.succeed({
             data: data.map((session) => currentSession(session, config.directory)),
             cursor: { next: offset + limit < ordered.length ? String(offset + limit) : undefined },
+          })
+        },
+        sessionSearch: (ctx) => {
+          const query = ctx.query.query ?? ""
+          const archived = ctx.query.archived === "true"
+
+          const roots = config.sessions
+            .filter((session) => session.parentID === undefined)
+            .map((session) => currentSession(session, config.directory))
+            .filter((session) => !!session.time.archived === archived)
+
+          const found = (config.sessionSearch?.({ query, archived }) ?? []).flatMap((hit) => {
+            const session = roots.find((root) => root.id === hit.id)
+
+            return session ? [{ session, matches: [{ sessionID: hit.id, type: "user", time: 0, snippet: hit.snippet }] }] : []
+          })
+
+          const titled = roots
+            .toReversed()
+            .filter(
+              (session) =>
+                !found.some((item) => item.session.id === session.id) &&
+                String(session.title ?? "")
+                  .toLowerCase()
+                  .includes(query.toLowerCase()),
+            )
+            .map((session) => ({ session, matches: [] }))
+
+          return Effect.succeed({
+            index: config.sessionSearch ? "ready" : "unavailable",
+            data: [...found, ...titled].slice(0, ctx.query.limit ?? 20),
           })
         },
         // The goal plugin's pill reads each routed session's goal; no scenario sets one.

@@ -18,23 +18,28 @@ export function matchesCommandPaletteEntry(entry: CommandPaletteEntry, query: st
   // The server matches sessions by title, so their "Session" group name must not match every one of them here.
   const category = entry.type === "session" ? undefined : entry.category
 
-  return [entry.title, entry.description, category, entry.keywords, entry.path, entry.sessionID].some((text) =>
-    text?.toLowerCase().includes(value),
+  return [entry.title, entry.description, category, entry.keywords, entry.path, entry.sessionID, entry.snippet].some(
+    (text) => text?.toLowerCase().includes(value),
   )
 }
 
 const typeOrder = { command: 0, session: 1, setting: 2, file: 3 }
 
-/** Search results: commands lead, then sessions (those open as tabs first, then the newest), settings and files. */
+/**
+ * Search results: commands lead, then sessions, settings and files. Sessions a server ranked by their content come
+ * best first; the rest follow, those open as tabs first, then the newest.
+ */
 export function rankCommandPaletteEntries(
   entries: CommandPaletteEntry[],
   open: (entry: CommandPaletteEntry) => boolean,
 ) {
+  const rank = (entry: CommandPaletteEntry) => entry.rank ?? Number.MAX_SAFE_INTEGER
+
   return entries.toSorted(
     (a, b) =>
       typeOrder[a.type] - typeOrder[b.type] ||
       (a.type === "session" && b.type === "session"
-        ? Number(open(b)) - Number(open(a)) || (b.updated ?? 0) - (a.updated ?? 0)
+        ? rank(a) - rank(b) || Number(open(b)) - Number(open(a)) || (b.updated ?? 0) - (a.updated ?? 0)
         : 0),
   )
 }
@@ -104,28 +109,26 @@ export function createCommandPaletteSearch(props: {
   const items = createMemo<CommandPaletteEntry[]>(() => {
     const current = query()
 
-    const entries = uniqueCommandPaletteEntries([
-      ...local(),
-      ...selectPaletteSearchSources(searchState()).flatMap((source) => {
-        const result = source.settled
+    const remote = selectPaletteSearchSources(searchState()).flatMap((source) => {
+      const result = source.settled
 
-        if (result.query === current) return result.items
+      if (result.query === current) return result.items
 
-        if (!current) return []
+      if (!current) return []
 
-        const matched = uniqueCommandPaletteEntries([...result.items, ...source.seen]).filter((item) =>
-          matchesCommandPaletteEntry(item, current),
-        )
+      const matched = uniqueCommandPaletteEntries([...result.items, ...source.seen]).filter((item) =>
+        matchesCommandPaletteEntry(item, current),
+      )
 
-        if (matched.length > 0) return matched
+      if (matched.length > 0) return matched
 
-        return result.query && current.toLowerCase().startsWith(result.query.toLowerCase()) ? result.items : []
-      }),
-    ])
+      return result.query && current.toLowerCase().startsWith(result.query.toLowerCase()) ? result.items : []
+    })
 
-    if (!current) return entries
+    if (!current) return uniqueCommandPaletteEntries([...local(), ...remote])
 
-    return rankCommandPaletteEntries(entries, props.open ?? (() => false))
+    // A server's answer carries its rank and the text that matched, so it replaces the local copy of a session.
+    return rankCommandPaletteEntries(uniqueCommandPaletteEntries([...remote, ...local()]), props.open ?? (() => false))
   })
 
   return {

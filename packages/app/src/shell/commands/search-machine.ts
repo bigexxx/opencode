@@ -171,6 +171,12 @@ function uniqueByID(entries: readonly CommandPaletteEntry[]) {
 }
 
 /**
+ * A server's full-text answer: its sessions come best match first, and some carry the text that matched. Title-only
+ * searches have none, and their sessions keep the palette's own order.
+ */
+export type SessionSearchFound = { readonly snippets: ReadonlyMap<string, string> }
+
+/**
  * One server's session search inside the palette or the composer. Typed searches wait for a pause; each new search,
  * or the caller's abort, cancels the one before it. `loaded` keeps the sessions learned while the owner is open.
  */
@@ -197,7 +203,12 @@ export type SessionSourceEvent =
   | { readonly type: "debounce.fired"; readonly attempt: number }
   /** The caller's signal aborted. */
   | { readonly type: "search.aborted"; readonly attempt: number }
-  | { readonly type: "fetch.succeeded"; readonly attempt: number; readonly sessions: readonly SessionInfo[] }
+  | {
+      readonly type: "fetch.succeeded"
+      readonly attempt: number
+      readonly sessions: readonly SessionInfo[]
+      readonly found?: SessionSearchFound
+    }
   | { readonly type: "fetch.failed"; readonly attempt: number; readonly error: unknown }
   | { readonly type: "disposed" }
 
@@ -211,6 +222,7 @@ export type SessionSourceEffect =
       readonly attempt: number
       readonly query: string
       readonly sessions: readonly SessionInfo[]
+      readonly found?: SessionSearchFound
     }
   | { readonly type: "attempt.reject"; readonly attempt: number; readonly error: unknown }
 
@@ -269,6 +281,14 @@ export function transitionSessionSource(state: SessionSourceState, event: Sessio
         ...new Map([...state.loaded, ...event.sessions].map((session) => [session.id, session] as const)).values(),
       ],
     },
-    effects: [{ type: "attempt.resolve", attempt: state.attempt, query: state.query, sessions: event.sessions }],
+    effects: [
+      {
+        type: "attempt.resolve",
+        attempt: state.attempt,
+        query: state.query,
+        sessions: event.sessions,
+        found: event.found,
+      },
+    ],
   }
 }

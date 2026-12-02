@@ -5,6 +5,8 @@ import {
   openCommandPalette,
   openPaletteWorkspace,
   paletteSession,
+  SESSION_SEARCH_ROUTE,
+  sessionSearchAnswer,
 } from "../utils/command-palette"
 import { REMOTE_SERVER, SERVER } from "../utils/app"
 import { mockRemoteServer, mockWorkspace } from "../utils/workspace"
@@ -15,7 +17,7 @@ test("copies the session ID while file and session searches are still pending", 
   const warnings = captureConsoleWarnings(page)
   const { dialog, input } = await openCommandPalette(page)
   const release = Promise.withResolvers<void>()
-  await page.route(/\/api\/(session\?|fs\/find\?)/, async (route) => {
+  await page.route(/\/api\/(session\?|experimental\/session\/search\?|fs\/find\?)/, async (route) => {
     await release.promise
     await route.fallback()
   })
@@ -33,7 +35,7 @@ test("copies the session ID while file and session searches are still pending", 
 test("home commands do not wait for session search", async ({ page }) => {
   const { dialog, input } = await openCommandPalette(page, true)
   const release = Promise.withResolvers<void>()
-  await page.route("**/api/session?*", async (route) => {
+  await page.route(SESSION_SEARCH_ROUTE, async (route) => {
     await release.promise
     await route.fallback()
   })
@@ -57,7 +59,7 @@ test("finds a setting and opens Settings with its row in view and highlighted", 
 
   // Settings list after commands, and the keyboard walks rows in their visual order.
   const searched = Promise.all([
-    page.waitForResponse((response) => new URL(response.url()).pathname === "/api/session"),
+    page.waitForResponse((response) => new URL(response.url()).pathname === "/api/experimental/session/search"),
     page.waitForResponse((response) => new URL(response.url()).pathname === "/api/fs/find"),
   ])
 
@@ -138,9 +140,7 @@ test("titlebar search asks for one bounded result set after a pause in typing", 
   page.on("request", (request) => {
     const url = new URL(request.url())
 
-    if (request.method() !== "GET" || url.pathname !== "/api/session") return
-
-    if (!url.searchParams.get("search")) return
+    if (request.method() !== "GET" || url.pathname !== "/api/experimental/session/search") return
 
     searches.push(url)
   })
@@ -154,8 +154,8 @@ test("titlebar search asks for one bounded result set after a pause in typing", 
 
     return (
       request.method() === "GET" &&
-      url.pathname === "/api/session" &&
-      url.searchParams.get("search") === "Palette fixture"
+      url.pathname === "/api/experimental/session/search" &&
+      url.searchParams.get("query") === "Palette fixture"
     )
   })
 
@@ -175,39 +175,67 @@ test("titlebar search asks for one bounded result set after a pause in typing", 
   await expect(dialog.getByRole("option", { name: /Palette fixture session/ })).toBeVisible()
   expect(searches).toHaveLength(1)
   expect(request.searchParams.get("limit")).toBe("50")
-  expect(request.searchParams.get("parentID")).toBe("null")
   expect(request.searchParams.get("archived")).toBe("false")
-  expect(request.searchParams.get("cursor")).toBeNull()
+})
+
+test("titlebar search finds a session by its messages, best match first, with the text that matched", async ({
+  page,
+}) => {
+  const discussed = {
+    ...paletteSession,
+    id: "ses_palette_discussed",
+    title: "Refactor auth",
+    time: { created: 1699999990000, updated: 1699999990000 },
+  }
+
+  const titled = { ...paletteSession, id: "ses_palette_titled", title: "Walrus notes" }
+
+  await openPaletteWorkspace(page, true, [paletteSession, discussed, titled], ({ query }) =>
+    query === "walrus" ? [{ id: discussed.id, snippet: "We moved the walrus herd to staging" }] : [],
+  )
+  await page.getByRole("banner").getByRole("button", { name: "Search sessions", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("combobox").fill("walrus")
+  // The newer session only matches by its title, so the session whose messages matched leads.
+  await expect(dialog.getByRole("option")).toHaveText([/Refactor auth/, /Walrus notes/])
+  const first = dialog.getByRole("option", { name: /Refactor auth/ })
+  const snippet = first.locator(".command-palette-snippet")
+  await expect(snippet).toHaveText("We moved the walrus herd to staging")
+  await expect(snippet.locator('[data-slot="search-list-match"]')).toHaveText("walrus")
+  await first.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole("heading", { name: discussed.title, exact: true })).toBeVisible()
 })
 
 test("titlebar search shows one server's matches while another server's search fails", async ({ page }) => {
   await mockRemoteServer(page, { name: "Remote" })
   const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  // Only typed searches fail, so the remote server still lists its recent sessions.
-  await page.route(new RegExp(`^${escape(REMOTE_SERVER)}/api/session\\?.*search=[^&]`), (route) =>
-    route.request().method() === "GET"
-      ? route.fulfill({
-          status: 500,
-          json: { message: "Search failed" },
-          headers: { "access-control-allow-origin": "*" },
-        })
-      : route.fallback(),
+  // Only typed searches fail, the full-text one and the title fallback, so the remote server still lists its recent
+  // sessions.
+  await page.route(
+    new RegExp(`^${escape(REMOTE_SERVER)}/api/(session\\?.*search=[^&]|experimental/session/search\\?)`),
+    (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            status: 500,
+            json: { message: "Search failed" },
+            headers: { "access-control-allow-origin": "*" },
+          })
+        : route.fallback(),
   )
   await openPaletteWorkspace(page, true)
   // The server matches more than titles, so only its answer can list this session. Registered after the local mock so
   // this route answers first.
-  await page.route(new RegExp(`^${escape(SERVER)}/api/session\\?.*search=[^&]`), (route) =>
+  await page.route(new RegExp(`^${escape(SERVER)}/api/experimental/session/search\\?`), (route) =>
     route.fulfill({
-      json: {
-        data: [
-          {
-            ...paletteSession,
-            id: "ses_palette_found",
-            location: { directory: paletteSession.directory },
-            title: "Matched on the server",
-          },
-        ],
-      },
+      json: sessionSearchAnswer([
+        {
+          ...paletteSession,
+          id: "ses_palette_found",
+          location: { directory: paletteSession.directory },
+          title: "Matched on the server",
+        },
+      ]),
     }),
   )
   await page.getByRole("banner").getByRole("button", { name: "Search sessions", exact: true }).click()
@@ -402,16 +430,16 @@ test("appends search results without resetting the selected command", async ({ p
     await files.promise
     await route.fulfill({ json: { data: [{ path: "copy.txt", type: "file" }] } })
   })
-  await page.route("**/api/session?*", async (route) => {
+  await page.route(SESSION_SEARCH_ROUTE, async (route) => {
     await sessions.promise
-    // Like the server, only a matching title answers, so the session leaves the results for "copy session".
-    const search = new URL(route.request().url()).searchParams.get("search") ?? ""
+    // Like the server, only a match answers, so the session leaves the results for "copy session".
+    const search = new URL(route.request().url()).searchParams.get("query") ?? ""
     await route.fulfill({
-      json: {
-        data: "copy fixture".includes(search.toLowerCase())
+      json: sessionSearchAnswer(
+        "copy fixture".includes(search.toLowerCase())
           ? [{ ...paletteSession, location: { directory: paletteSession.directory }, title: "Copy fixture" }]
           : [],
-      },
+      ),
     })
   })
   await input.fill("copy")
@@ -437,18 +465,16 @@ test("appends search results without resetting the selected command", async ({ p
 
 test("lists commands above matching sessions and jumps between sections with Alt and the arrows", async ({ page }) => {
   const { dialog, input } = await openCommandPalette(page)
-  await page.route("**/api/session?*", (route) =>
+  await page.route(SESSION_SEARCH_ROUTE, (route) =>
     route.fulfill({
-      json: {
-        data: [
-          {
-            ...paletteSession,
-            id: "ses_palette_copy",
-            location: { directory: paletteSession.directory },
-            title: "Copy fixture",
-          },
-        ],
-      },
+      json: sessionSearchAnswer([
+        {
+          ...paletteSession,
+          id: "ses_palette_copy",
+          location: { directory: paletteSession.directory },
+          title: "Copy fixture",
+        },
+      ]),
     }),
   )
   await input.fill("copy")
@@ -472,17 +498,17 @@ test("selects the first session when it arrives above automatically selected fil
   await page.route("**/api/fs/find?*", (route) =>
     route.fulfill({ json: { data: [{ path: "README.md", type: "file" }] } }),
   )
-  await page.route("**/api/session?*", async (route) => {
+  await page.route(SESSION_SEARCH_ROUTE, async (route) => {
     await sessions.promise
     await route.fulfill({
-      json: {
-        data: Array.from({ length: 18 }, (_, index) => ({
+      json: sessionSearchAnswer(
+        Array.from({ length: 18 }, (_, index) => ({
           ...paletteSession,
           id: index === 0 ? paletteSession.id : `ses_palette_readme_${index}`,
           location: { directory: paletteSession.directory },
           title: `README work ${index + 1}`,
         })),
-      },
+      ),
     })
   })
   await input.fill("README")
@@ -519,12 +545,12 @@ test("keeps a keyboard-selected file when session results arrive later", async (
       },
     }),
   )
-  await page.route("**/api/session?*", async (route) => {
+  await page.route(SESSION_SEARCH_ROUTE, async (route) => {
     await sessions.promise
     await route.fulfill({
-      json: {
-        data: [{ ...paletteSession, location: { directory: paletteSession.directory }, title: "README work" }],
-      },
+      json: sessionSearchAnswer([
+        { ...paletteSession, location: { directory: paletteSession.directory }, title: "README work" },
+      ]),
     })
   })
   await input.fill("README")
@@ -646,12 +672,10 @@ test("keeps matching session and file results steady across keystrokes while sea
     })
   })
 
-  await page.route("**/api/session?*", async (route) => {
+  await page.route(SESSION_SEARCH_ROUTE, async (route) => {
     await pendingSessions.promise
     await route.fulfill({
-      json: {
-        data: [{ ...paletteSession, location: { directory: paletteSession.directory } }],
-      },
+      json: sessionSearchAnswer([{ ...paletteSession, location: { directory: paletteSession.directory } }]),
     })
   })
 

@@ -44,6 +44,8 @@ export function DialogSessionSearch(props: { archived?: boolean }) {
       projects: ctx.projects.list,
       load: (search, signal) =>
         ctx.sdk.api.session.list({ parentID: null, search, archived: !!props.archived, limit: 50 }, { signal }),
+      find: (query, signal) =>
+        ctx.sdk.api.experimental.session.search({ query, archived: !!props.archived, limit: 50 }, { signal }),
       get: (sessionID, signal) => ctx.sdk.api.session.get({ sessionID }, { signal }),
       untitled: () => language.t("command.session.new"),
       category: () => language.t(props.archived ? "sidebar.inbox.archived.title" : "command.category.session"),
