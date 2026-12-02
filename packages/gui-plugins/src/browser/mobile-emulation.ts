@@ -30,15 +30,16 @@ function userAgent(profile: Device["profile"]): Protocol.Emulation.SetUserAgentO
 /** The page's viewport writer serializes these CDP overrides and rolls back to Auto on failure. */
 export function createDeviceEmulation(cdp: Cdp, sessions: ReadonlyMap<string, string>) {
   let applied: Device["profile"] | undefined = "desktop"
+  let override: string | null = null
 
   const touch = (enabled: boolean, sessionID?: string) =>
     cdp.send("Emulation.setTouchEmulationEnabled", enabled ? { enabled, maxTouchPoints: 5 } : { enabled }, sessionID)
 
+  const agent = (profile: Device["profile"], sessionID?: string) =>
+    cdp.send("Emulation.setUserAgentOverride", override === null ? userAgent(profile) : { userAgent: override }, sessionID)
+
   function identity(profile: Device["profile"], sessionID?: string) {
-    return Promise.all([
-      cdp.send("Emulation.setUserAgentOverride", userAgent(profile), sessionID),
-      touch(profile !== "desktop", sessionID),
-    ])
+    return Promise.all([agent(profile, sessionID), touch(profile !== "desktop", sessionID)])
   }
 
   const emitTouch = (enabled: boolean) =>
@@ -95,9 +96,26 @@ export function createDeviceEmulation(cdp: Cdp, sessions: ReadonlyMap<string, st
 
   return {
     apply,
+    // Serialized with viewport changes by the page's metrics writer.
+    async setUserAgent(value: string | null) {
+      const previous = override
+
+      override = value
+
+      try {
+        await onTargets((sessionID) => agent(applied ?? "desktop", sessionID))
+      } catch (error) {
+        override = previous
+        await onTargets((sessionID) => agent(applied ?? "desktop", sessionID)).catch(() => undefined)
+
+        throw error
+      }
+    },
     mobile: () => applied !== undefined && applied !== "desktop",
     frame(sessionID: string) {
       if (applied && applied !== "desktop") return identity(applied, sessionID)
+
+      if (override !== null) return agent("desktop", sessionID)
     },
     capture(params: Protocol.Page.CaptureScreenshotRequest) {
       // A clipped CDP capture temporarily changes the viewport and drops the renderer's maxTouchPoints override.

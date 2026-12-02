@@ -28,6 +28,21 @@ test("browser input bounds and optional fields survive the wire", () => {
   expect(() => decode({ type: "network.list", tabID, resourceType: "imaginary" })).toThrow()
 })
 
+test("User-Agent accepts an explicit reset or a bounded HTTP header value", () => {
+  const decode = Schema.decodeUnknownSync(Browser.Action)
+  const action = { type: "set_user_agent", tabID }
+
+  expect(decode({ ...action, userAgent: "OpenCode Compatibility Test/1.0" })).toMatchObject({
+    userAgent: "OpenCode Compatibility Test/1.0",
+  })
+  expect(decode({ ...action, userAgent: null })).toMatchObject({ userAgent: null })
+  expect(() => decode(action)).toThrow()
+
+  for (const userAgent of ["", " ", " Foo", "Foo ", "Foo\r\nOther: bar", "Foo\n", "Foo\tBar", "тест", "a".repeat(1025)]) {
+    expect(() => decode({ ...action, userAgent })).toThrow()
+  }
+})
+
 test("an unknown parameter fails with the operation's valid parameters", () => {
   const input = (name: string) => Browser.Operations.find((operation) => operation.name === name)!.input
   const issues = (name: string, value: unknown) =>

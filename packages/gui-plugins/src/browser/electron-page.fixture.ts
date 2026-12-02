@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
 import electron from "electron"
+import type { Action } from "@opencode/plugin-browser/rpc"
 import type { BuiltinMainStorage } from "@opencode/plugin/gui/builtin"
 import type { Embeds } from "@opencode/plugin/gui/main"
 import type { TabActivity } from "./policy"
@@ -23,11 +24,6 @@ const landed = `<!doctype html><title>landed</title><iframe src="/frame" hidden>
 <button style="position:fixed;inset:0;width:100%;height:100%">Target</button>
 <script>history.replaceState({}, "", "/landed?ready")</script>`
 
-const server = createServer((request, response) => {
-  response.writeHead(200, { "content-type": "text/html" })
-  response.end(request.url?.startsWith("/boot") ? boot : request.url?.startsWith("/landed") ? landed : frame)
-})
-
 const counts = { popups: 0, menus: 0, inputs: 0 }
 
 // The product's guard decides whether a menu opens; this only keeps a native menu off the screen and counts it.
@@ -45,6 +41,14 @@ void electron.app.whenReady().then(async () => {
   const { activityOwner } = await import("./policy")
   const { createSitePermissions } = await import("./site-permissions")
   const { createSystemMedia } = await import("./system-media")
+  const agents = new Map<string, string | undefined>()
+
+  const server = createServer((request, response) => {
+    if (request.url?.startsWith("/identity/")) agents.set(request.url, request.headers["user-agent"])
+    response.writeHead(200, { "content-type": "text/html" })
+    response.end(request.url?.startsWith("/boot") ? boot : request.url?.startsWith("/landed") ? landed : frame)
+  })
+
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const address = server.address()
   const origin = `http://127.0.0.1:${address instanceof Object ? address.port : 0}`
@@ -188,6 +192,37 @@ void electron.app.whenReady().then(async () => {
   await started()
   const waiting = { ...(await personClick()), during: !waited.done }
   await wait
+
+  const run = (action: Action) => page.execute({ action, files: [] }, signal, "agent")
+  const navigate = (url: string) => run({ type: "navigate", tabID, url })
+  const setUserAgent = (userAgent: string | null) => run({ type: "set_user_agent", tabID, userAgent })
+
+  const readIdentity = async (route: string) => {
+    await navigate(origin + route)
+
+    return {
+      header: agents.get(route),
+      js: (await run({ type: "evaluate", tabID, script: "navigator.userAgent" })).value,
+    }
+  }
+
+  const desktop = await readIdentity("/identity/desktop")
+  await navigate("about:blank")
+  const generation = page.state().generation
+  await setUserAgent("OpenCode Compatibility Test/1.0")
+  const didNavigate = page.state().generation !== generation || page.state().url !== "about:blank"
+  const custom = await readIdentity("/identity/custom")
+  const sibling = new electron.WebContentsView({ webPreferences: { partition: "page-fixture" } })
+  await sibling.webContents.loadURL(`${origin}/identity/sibling`)
+  const otherTab = agents.get("/identity/sibling")
+  sibling.webContents.close()
+  await page.setViewport({ mode: "fixed", width: 360, height: 780, preset: "galaxy-s26" })
+  const resized = await readIdentity("/identity/resized")
+  await setUserAgent(null)
+  const mobile = await readIdentity("/identity/mobile")
+  await page.setViewport({ mode: "auto" })
+  const reset = await readIdentity("/identity/reset")
+  const userAgent = { desktop, custom, otherTab, resized, mobile, reset, didNavigate }
   await page.dispose()
 
   // The session's server never answers, so the binding stays registered to its window with no tab and no network.
@@ -244,7 +279,7 @@ void electron.app.whenReady().then(async () => {
     ])
 
   const windows = { owner: await calls(win.id), other: await calls(win.id + 1) }
-  process.stdout.write(`${JSON.stringify({ booted, agent, person, after, waiting, windows })}\n`)
+  process.stdout.write(`${JSON.stringify({ booted, agent, person, after, waiting, windows, userAgent })}\n`)
   await pane.dispose()
   held.closeAllConnections()
   held.close()

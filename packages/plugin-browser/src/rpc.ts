@@ -330,6 +330,17 @@ export const Operations = [
     { ...tab, ignoreCache: optional(Schema.Boolean) },
     Tab,
   ),
+  operation(
+    "set_user_agent",
+    "Override the User-Agent for this tab only, without changing its viewport or reloading it. Open about:blank and set the override before navigating if the first request needs it. Otherwise reload explicitly if the site should serve a different response. The override lasts until the tab closes or you pass null to restore the current device preset's User-Agent.",
+    {
+      ...tab,
+      userAgent: Schema.NullOr(
+        Schema.String.check(Schema.isMaxLength(1024), Schema.isPattern(/^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/u)),
+      ).annotate({ description: "A non-empty printable ASCII User-Agent, up to 1024 characters, or null to reset." }),
+    },
+    Schema.Struct({ ...page, userAgent: Schema.NullOr(short) }),
+  ),
   operation("stop", "Stop loading this tab. This does not stop a trace or CPU recording.", tab, Tab),
   operation(
     "frames",

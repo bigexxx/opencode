@@ -1703,6 +1703,27 @@ export function createBrowserPage(
     }
 
     switch (action.type) {
+      case "set_user_agent": {
+        const generation = documentGeneration(documentState)
+
+        await metrics.exclusive(async () => {
+          abortError(signal)
+
+          if (documentGeneration(documentState) !== generation)
+            throw new CodedError(Browser.FailureCode.documentChanged, "The tab navigated before the User-Agent changed.")
+          const { url, origin: documentOrigin } = mainDocument()
+
+          if (!/^(?:https?:\/\/|about:blank(?:[?#]|$))/u.test(url) || Browser.extensionOrigin(documentOrigin))
+            throw new Error("Set the User-Agent on a web page or about:blank.")
+
+          await device.setUserAgent(action.userAgent)
+        })
+
+        abortError(signal)
+
+        return result({ tab: state(), userAgent: action.userAgent })
+      }
+
       case "navigate": {
         const url = normalizeURL(action.url, policy)
         const cancel = () => contents.stop()

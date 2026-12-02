@@ -26,6 +26,22 @@ test(
     const unready = "Browser network is not ready; no tab was opened."
     expect(result.windows.owner).toEqual([unready, "returned false", unready, "browser.pane.unavailable", "returned undefined"])
     expect(result.windows.other).toEqual(Array(5).fill("browser.pane.unavailable"))
+
+    // HTTP requests and JavaScript agree, without mutating the shared partition or reloading the current document.
+    const identity = (userAgent: string) => ({ header: userAgent, js: { value: userAgent } })
+    const desktop = result.userAgent.desktop.header
+    const custom = identity("OpenCode Compatibility Test/1.0")
+
+    expect(result.userAgent).toMatchObject({
+      desktop: identity(desktop),
+      custom,
+      resized: custom,
+      otherTab: desktop,
+      reset: identity(desktop),
+      didNavigate: false,
+    })
+    expect(result.userAgent.mobile.header).toContain("Android")
+    expect(result.userAgent.mobile).toMatchObject(identity(result.userAgent.mobile.header))
   },
   // Starting Electron takes seconds on a loaded runner.
   60_000,
