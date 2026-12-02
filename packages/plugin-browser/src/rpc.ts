@@ -702,12 +702,81 @@ export type Input = {
 // Metadata only: never page content, headers, bodies, or file bytes.
 export const Target = Schema.Struct({ resources: Schema.Array(text), key: text })
 export type Target = typeof Target.Type
+/** Short-lived control lease held only by an interactive client, never by browser tools. */
+export const REMOTE_LEASE_MS = 20_000
+const remoteToken = Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(128))
+const unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+/** Input sent by a person against the exact frame they are viewing. Coordinates are normalized to that frame. */
+export const RemoteInput = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("tap"), x: unit, y: unit }),
+  Schema.Struct({
+    type: Schema.Literal("drag"),
+    points: Schema.Array(Schema.Struct({
+      x: unit,
+      y: unit,
+      elapsed: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 5000 })),
+    })).check(Schema.isMinLength(2), Schema.isMaxLength(256)),
+  }),
+  Schema.Struct({ type: Schema.Literal("scroll"), x: unit, y: unit, deltaY: Schema.Finite.check(Schema.isBetween({ minimum: -2000, maximum: 2000 })) }),
+  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String.check(Schema.isMaxLength(4096)) }),
+  Schema.Struct({ type: Schema.Literal("key"), key: Schema.Literals(["Enter", "Backspace", "Tab", "Escape"]) }),
+])
+export type RemoteInput = typeof RemoteInput.Type
+/** Private desktop transport, deliberately not included in agent-facing Operations. */
+export const RemoteCommand = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("start"), token: remoteToken }),
+  Schema.Struct({ type: Schema.Literal("frame"), token: remoteToken }),
+  Schema.Struct({ type: Schema.Literal("input"), token: remoteToken, frame: Schema.String, input: RemoteInput }),
+  Schema.Struct({ type: Schema.Literal("stop"), token: remoteToken }),
+])
+export type RemoteCommand = typeof RemoteCommand.Type
+/** One viewport capture; frame identity prevents clicks on an obsolete navigation or viewport. */
+export const RemoteFrame = Schema.Struct({
+  frame: Schema.String,
+  width: Schema.Finite.check(Schema.isGreaterThan(0)),
+  height: Schema.Finite.check(Schema.isGreaterThan(0)),
+  image: Schema.String.check(Schema.isMaxLength(7_000_000)),
+  url: short,
+})
+/** Interactive-client API. These methods are not registered as model tools. */
+export const RemoteDefinition = Rpc.define({
+  id: "experimental.browser.remote",
+  events: {},
+  methods: {
+    tabs: {
+      input: Schema.Struct({ sessionID: Session.ID }),
+      output: Schema.Array(Tab),
+      errors: { unavailable: Schema.Struct({}) },
+    },
+    start: {
+      input: Schema.Struct({ sessionID: Session.ID, tabID: TabID }),
+      output: Schema.Struct({ token: remoteToken }),
+      errors: { unavailable: Schema.Struct({}) },
+    },
+    frame: {
+      input: Schema.Struct({ sessionID: Session.ID, token: remoteToken }),
+      output: RemoteFrame,
+      errors: { unavailable: Schema.Struct({}) },
+    },
+    input: {
+      input: Schema.Struct({ sessionID: Session.ID, token: remoteToken, frame: Schema.String, input: RemoteInput }),
+      output: Schema.Void,
+      errors: { unavailable: Schema.Struct({}) },
+    },
+    stop: {
+      input: Schema.Struct({ sessionID: Session.ID, token: remoteToken }),
+      output: Schema.Void,
+      errors: { unavailable: Schema.Struct({}) },
+    },
+  },
+})
 export const Command = Schema.Struct({
   action: Action,
   generation: optional(count),
   files: Schema.Array(File),
   inspect: optional(Schema.Boolean),
   target: optional(Target),
+  remote: optional(RemoteCommand),
 }).annotate({ identifier: "Browser.Command" })
 export interface Command extends Schema.Schema.Type<typeof Command> {}
 export const Result = Schema.Struct({ value: Schema.Json, files: Schema.Array(File) }).annotate({

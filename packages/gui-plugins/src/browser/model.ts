@@ -689,6 +689,21 @@ export function createModel(ctx: SetupContext<typeof definition>) {
     return ref?.server.compatible ? ref : undefined
   }, attach)
 
+  // A phone can revisit a browser from another open session after Desktop restarts.
+  // Register saved browsers without selecting their session or loading their pages.
+  createKeyed(
+    () => {
+      const kept = new Set(saved.value.sessions.filter((entry) => entry.tabs.length > 0).map((entry) => entry.session))
+
+      return sessions.list().filter((ref) => ref.server.compatible && kept.has(ref.key))
+    },
+    (refs) => refs.forEach(attach),
+    {
+      equals: (previous, next) =>
+        previous.length === next.length && previous.every((ref, index) => ref.key === next[index]?.key),
+    },
+  )
+
   onCleanup(() => {
     dispatch({ type: "disposed" })
     recorded.clear()

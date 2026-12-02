@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
 import type { Permission } from "@opencode/schema/permission"
 import { Tool } from "@opencode/schema/tool"
-import { Effect, Fiber, Schedule, Stream } from "effect"
+import { Effect, Fiber, Schedule, Schema, Stream } from "effect"
 import { BrowserConnection } from "../src/connection.js"
 import { Browser } from "../src/rpc.js"
 import { BrowserTools } from "../src/tools.js"
@@ -45,7 +45,8 @@ function plugin(input: {
   const asserts: AssertCall[] = []
   const controls: Control[] = []
   const agents = Object.entries(input.agents ?? { build: [] }).map(([id, permissions]) => ({ id, permissions: [...permissions] }))
-  const rpc: { handlers?: Record<string, (input: object, call: object) => Effect.Effect<unknown, unknown>> } = {}
+  type Handlers = Record<string, (input: object, call: object) => Effect.Effect<unknown, unknown>>
+  const rpc: { handlers?: Handlers; remote?: Handlers } = {}
   const call = { error: (code: string, message: string) => new Error(`${code}: ${message}`) }
 
   const ctx = {
@@ -82,9 +83,10 @@ function plugin(input: {
     },
     location: { directory: input.directory, project: { directory: input.directory } },
     rpc: {
-      register: (_definition: unknown, handlers: NonNullable<typeof rpc.handlers>) =>
+      register: (definition: { id: string }, handlers: Handlers) =>
         Effect.sync(() => {
-          rpc.handlers = handlers
+          if (definition.id === Browser.RemoteDefinition.id) rpc.remote = handlers
+          if (definition.id === Browser.Definition.id) rpc.handlers = handlers
 
           return {
             events: {
@@ -122,6 +124,7 @@ function plugin(input: {
     storage,
     asserts,
     commands: () => controls.filter((control) => control.type === "command").length,
+    remote: (method: string, args: object) => Effect.suspend(() => rpc.remote![method](args, call)),
     evaluate: (event: PermissionEvaluation) => Effect.forEach(hooks, (hook) => hook(event), { discard: true }).pipe(Effect.as(event)),
     prompt: (sessionID: string) => Effect.forEach(prompts, (hook) => hook({ sessionID }), { discard: true }),
     /** Attaches a desktop to `sessionID` and reports one open tab; interrupting the fiber detaches it. */
@@ -156,6 +159,24 @@ const session = (id: string, directory: string, extra: Partial<SessionRow> = {})
 
 const until = (check: () => boolean) =>
   Effect.suspend(() => (check() ? Effect.void : Effect.fail("not yet"))).pipe(Effect.retry(Schedule.spaced("5 millis")), Effect.timeout("5 seconds"))
+
+test("remote control blocks agent requests, rejects other tokens, and releases only its own lease", async () => {
+  const fake = plugin({ directory: "/workspace", sessions: [session("ses_a", "/workspace")], answer: { remote: true, tabs: [tab], focusedTabID: tabID } })
+
+  await Effect.runPromise(Effect.gen(function* () {
+    const connection = yield* BrowserConnection.make(fake.context)
+    yield* BrowserTools.register(fake.context, connection)
+    yield* fake.attach("ses_a")
+    const started = yield* fake.remote("start", { sessionID: "ses_a", tabID })
+    const decoded = Schema.decodeUnknownSync(Schema.Struct({ token: Schema.String }))(started)
+    const blocked = yield* fake.run("tabs.list", {}, "ses_a").pipe(Effect.flip)
+    expect(String(blocked)).toContain("user is controlling")
+    expect(yield* fake.remote("stop", { sessionID: "ses_a", token: "wrong" }).pipe(Effect.isFailure)).toBe(true)
+    expect(yield* fake.run("tabs.list", {}, "ses_a").pipe(Effect.isFailure)).toBe(true)
+    yield* fake.remote("stop", { sessionID: "ses_a", token: decoded.token })
+    expect(yield* fake.run("tabs.list", {}, "ses_a").pipe(Effect.isSuccess)).toBe(true)
+  }).pipe(Effect.scoped))
+})
 
 // An attached session's grant makes core resolve every browser call to allow, so the plugin's `evaluate` hook is what
 // applies the agent's own rules. When it cannot read them, the grant must not decide alone.

@@ -1291,7 +1291,7 @@ export function createBrowserPane(input: {
 
     if (action.type === "navigate" || action.type === "navigate.path" || action.type === "back" || action.type === "forward" || action.type === "reload")
       handles.get(binding)?.pluginTabs.forget(action.tabID)
-    const target = acquire(action.tabID)
+    const target = command.remote ? load(binding, action.tabID) : acquire(action.tabID)
 
     if (!target) throw new Error("Browser tab is unavailable. Call browser.tabs.list({}) and use an existing tabID.")
 
@@ -1304,7 +1304,10 @@ export function createBrowserPane(input: {
       return { value: { path: action.path, tabID: action.tabID, url: target.state().url, tab: target.state() }, files: [] }
     }
 
-    const result = await target.execute(command, signal, origin)
+    const result = command.remote
+      ? await target.remote(command.remote, signal)
+      : await target.execute(command, signal, origin)
+
     refresh(binding, action.tabID, target)
 
     if (origin === "agent" && action.type === "navigate") present(action.tabID, "none", false)

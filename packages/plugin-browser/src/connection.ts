@@ -9,7 +9,7 @@ import { Location } from "@opencode/schema/location"
 import type { Permission } from "@opencode/schema/permission"
 import { Session } from "@opencode/schema/session"
 import { Tool } from "@opencode/schema/tool"
-import { Cause, Deferred, Duration, Effect, Exit, Option, Schema, Scope, Semaphore, Stream } from "effect"
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Option, Schema, Scope, Semaphore, Stream } from "effect"
 import { BrowserMachine } from "./machine.js"
 import { Browser } from "./rpc.js"
 import { BrowserTunnel } from "./tunnel.js"
@@ -115,6 +115,7 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
   const machine = { state: BrowserMachine.createConnectionState() }
   const attachments = new Map<number, Attachment>()
   const requests = new Map<string, Deferred.Deferred<Browser.Result, Tool.Error>>()
+  const remote = new Map<Session.ID, { token: string; tabID: Browser.TabID; connectionID: string; expires: number }>()
   const drained = Deferred.makeUnsafe<void>()
   // One event at a time, effects included, so controls reach the bus in transition order: `attached` before any
   // `command` of that attachment.
@@ -342,8 +343,11 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
     action: Browser.Action,
     tab: Browser.Tab | undefined,
     files: readonly Browser.File[],
-    inspection: Pick<Browser.Command, "inspect" | "target">,
+    inspection: Pick<Browser.Command, "inspect" | "target" | "remote">,
   ) {
+    const lease = remote.get(sessionID)
+    if (!inspection.remote && lease && lease.expires > (yield* Clock.currentTimeMillis))
+      return yield* new Tool.Error({ message: "The user is controlling this session's browser from Relay. No action ran. Wait until they return control." })
     const requestID = crypto.randomUUID()
     const target = { sessionID, connectionID, requestID }
     const result = yield* Deferred.make<Browser.Result, Tool.Error>()
@@ -376,6 +380,67 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
       ),
     )
   })
+
+  const remoteRequest = Effect.fn("BrowserConnection.remoteRequest")(function* (
+    sessionID: Session.ID,
+    token: string,
+    command: Browser.RemoteCommand,
+  ) {
+    const lease = remote.get(sessionID)
+    const now = yield* Clock.currentTimeMillis
+    if (!lease || lease.token !== token || lease.expires <= now)
+      return yield* new Tool.Error({ message: "Remote control expired. Open the browser again to take control." })
+    const selected = BrowserMachine.selectTarget(machine.state, sessionID, { type: "screenshot", tabID: lease.tabID })
+    if (!selected.ok) return yield* selected.error
+    if (selected.connectionID !== lease.connectionID)
+      return yield* new Tool.Error({ message: "Desktop reconnected. Open the browser again to take control." })
+    lease.expires = now + Browser.REMOTE_LEASE_MS
+    return yield* request(sessionID, lease.connectionID, { type: "screenshot", tabID: lease.tabID }, undefined, [], { remote: command })
+  })
+  yield* ctx.rpc.register(Browser.RemoteDefinition, {
+    tabs: (input, call) => Effect.suspend(() => {
+      const connection = BrowserMachine.selectConnection(machine.state, input.sessionID)
+      return connection.ok
+        ? Effect.succeed(connection.tabs)
+        : Effect.fail(call.error("unavailable", connection.error.message, {}))
+    }),
+    start: (input, call) => Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const previous = remote.get(input.sessionID)
+      if (previous && previous.expires > now)
+        return yield* Effect.fail(call.error("unavailable", "This browser is already controlled by another client.", {}))
+      const selected = BrowserMachine.selectTarget(machine.state, input.sessionID, { type: "screenshot", tabID: input.tabID })
+      if (!selected.ok) return yield* Effect.fail(call.error("unavailable", selected.error.message, {}))
+      const token = crypto.randomUUID()
+      remote.set(input.sessionID, { token, tabID: input.tabID, connectionID: selected.connectionID, expires: now + Browser.REMOTE_LEASE_MS })
+      yield* remoteRequest(input.sessionID, token, { type: "start", token }).pipe(
+        Effect.flatMap((result) => Schema.decodeUnknownEffect(Schema.Struct({ remote: Schema.Literal(true) }))(result.value)),
+        Effect.tapError(() => Effect.sync(() => {
+          if (remote.get(input.sessionID)?.token === token) remote.delete(input.sessionID)
+        })),
+        Effect.mapError(() => call.error("unavailable", "Desktop does not support remote control. Update and reopen it.", {})),
+      )
+      return { token }
+    }),
+    frame: (input, call) => remoteRequest(input.sessionID, input.token, { type: "frame", token: input.token }).pipe(
+      Effect.flatMap((result) => Schema.decodeUnknownEffect(Browser.RemoteFrame)(result.value)),
+      Effect.mapError(() => call.error("unavailable", "Cannot read the desktop browser. Reopen remote control.", {})),
+    ),
+    input: (input, call) => remoteRequest(input.sessionID, input.token, {
+      type: "input", token: input.token, frame: input.frame, input: input.input,
+    }).pipe(
+      Effect.asVoid,
+      Effect.mapError((error) => call.error("unavailable", error.message, {})),
+    ),
+    stop: (input, call) => remoteRequest(input.sessionID, input.token, { type: "stop", token: input.token }).pipe(
+      Effect.asVoid,
+      Effect.ensuring(Effect.sync(() => {
+        if (remote.get(input.sessionID)?.token === input.token) remote.delete(input.sessionID)
+      })),
+      Effect.mapError((error) => call.error("unavailable", error.message, {})),
+    ),
+  }).pipe(Effect.orDie)
+  yield* Effect.addFinalizer(() => Effect.sync(() => remote.clear()))
 
   return {
     /**

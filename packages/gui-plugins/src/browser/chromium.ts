@@ -98,6 +98,7 @@ import type { SystemMedia } from "./system-media"
 import { previewScheme } from "./scheme"
 import type { WorkspaceSource } from "./workspace-file"
 import type { artifactPages } from "./artifact-preview"
+import { remoteControl } from "./remote-control"
 
 type Element = { backendID: number; frameID: string; sessionID?: string }
 
@@ -613,6 +614,18 @@ export function createBrowserPage(
   let dialogGate = createDialogGateState()
   // Running commands by run id: the controller that stops their remaining steps, and the wait an interruption ends.
   const runs = new Map<number, { controller: AbortController; interrupted: Interrupted; origin: "user" | "agent" }>()
+
+  const remote = remoteControl({
+    cdp,
+    generation: () => documentGeneration(documentState),
+    url: () => contents.getURL(),
+    userInput: () => recordPageInput(activity, "user"),
+    stopAgent: () => {
+      runs.forEach((run, runID) => {
+        if (run.origin === "agent") dispatchDialog({ type: "run.cancelled", runID })
+      })
+    },
+  })
 
   const choosers = guardFileChoosers(cdp, activity, message => {
     for (const run of runs.values()) {
@@ -1490,6 +1503,12 @@ export function createBrowserPage(
     download,
     /** Answers this page's permission requests and checks; see `guardSession`. */
     permissions: prompts.permissions,
+    /** Paired interactive clients only; never dispatched through the agent execution path. */
+    remote: async (command: Browser.RemoteCommand, signal: AbortSignal) => {
+      await ready
+
+      return remote.run(command, signal)
+    },
     /** The user's answer to what the tab waits for; only the window calls it. */
     answer: prompts.answer,
     /** Whether the user's close may go ahead, or the page asked "Leave site?". */
@@ -1499,7 +1518,10 @@ export function createBrowserPage(
      * would run with that extension's privileges; every agent operation reaches the page through here.
      */
     async execute(command: Browser.Command, signal: AbortSignal, origin: "agent" | "user"): Promise<Browser.Result> {
+      if (origin === "agent" && remote.held()) throw new Error("The user is controlling this browser from Relay. No action ran.")
+
       using active = new DisposableStack()
+
       active.defer(journal.operation(command.action.type, origin))
 
       const hidden = !view.getVisible() && win.isVisible() && !win.isMinimized() && !(process.platform === "darwin" && electron.app.isHidden())
@@ -1613,6 +1635,8 @@ export function createBrowserPage(
   }
 
   async function perform(command: Browser.Command, signal: AbortSignal, origin: "agent" | "user", saved?: string) {
+    if (origin === "agent" && remote.held()) throw new Error("The user is controlling this browser from Relay. No action ran.")
+
     if (origin === "user") return attempt(command, signal, origin, saved)
 
     // An error document has no inspectable frame. Report the artifact failure before querying Chromium.
