@@ -61,9 +61,7 @@ import {
   currentToolInput,
   currentToolMetadata,
   currentToolOutput,
-  executeToolCallArgs,
   executeToolCalls,
-  executeToolSubtitle,
   readImagePath,
   type ExecuteToolCall,
 } from "../message/current-tool-state"
@@ -85,6 +83,7 @@ import {
   type SubagentRunState,
 } from "./run-machine"
 import { LinkedText } from "../components/linked-text"
+import { activeCall, activityText, describeActivity, ToolActivityStatus, ToolGroupPreview } from "./activity"
 
 export function ShellSubmessage(props: { text: string; animate?: boolean }) {
   let widthRef: HTMLSpanElement | undefined
@@ -802,6 +801,9 @@ export function CurrentContextToolGroup(props: {
           </Index>
         </div>
       </BasicTool>
+      <Show when={!props.open}>
+        <ToolGroupPreview parts={props.parts} />
+      </Show>
     </div>
   )
 }
@@ -1644,8 +1646,7 @@ export function toolErrorSubtitle(props: ToolProps, i18n: UiI18n) {
 
   if (props.tool === "read" || props.tool === "edit" || props.tool === "write") return getFilename(input.path ?? "")
 
-  if (props.tool === "list" || props.tool === "glob" || props.tool === "grep")
-    return displayFolder(input.path)
+  if (props.tool === "list" || props.tool === "glob" || props.tool === "grep") return displayFolder(input.path)
 
   if (props.tool === "webfetch") return input.url || undefined
 
@@ -2009,8 +2010,9 @@ ToolRegistry.register({
               </Show>
               <span data-component="task-tool-title">{title()}</span>
               <Show when={subtitle()}>
-                <span data-slot="basic-tool-tool-subtitle">{subtitle()}</span>
+                <bdi data-slot="basic-tool-tool-subtitle">{subtitle()}</bdi>
               </Show>
+              <ToolActivityStatus status={view().basicStatus} />
             </div>
             <Show when={clickable()}>
               <div data-component="task-tool-action">
@@ -2119,7 +2121,13 @@ ToolRegistry.register({
     const dialog = useDialog()
     const pending = () => props.status === "streaming" || props.status === "running"
     const calls = createMemo(() => executeToolCalls(props.metadata))
-    const subtitle = createMemo(() => executeToolSubtitle(calls()))
+
+    const summary = createMemo(() => {
+      const call = activeCall(calls())
+
+      return call ? describeActivity(call.tool, call.input, i18n) : undefined
+    })
+
     const code = createMemo(() => (toolInput(props.input).code ?? "").trimEnd())
 
     // A runtime failure shows its output on the failing row; a successful script shows its result below the calls.
@@ -2141,8 +2149,6 @@ ToolRegistry.register({
 
     // A runtime failure belongs to the call that raised it; scripts can also fail outside any call.
     const owner = createMemo(() => calls().findLastIndex((call) => call.status === "error"))
-
-    const sawPending = pending()
 
     // The script is complete once the call leaves streaming, so the dialog can show it while it runs.
     const viewable = () => props.status !== "streaming" && !!code()
@@ -2166,8 +2172,14 @@ ToolRegistry.register({
               <span data-slot="basic-tool-tool-title">
                 <TextShimmer text={i18n.t("ui.tool.execute")} active={pending()} />
               </span>
-              <Show when={!open() && subtitle()}>
-                {(text) => <ShellSubmessage text={text()} animate={sawPending} />}
+              <ToolActivityStatus status={error() ? "error" : props.status} />
+              <Show when={!open() && summary()}>
+                {(activity) => (
+                  <bdi data-slot="basic-tool-tool-subtitle">
+                    {activity().action}
+                    {activity().target ? ` · ${activity().target}` : ""}
+                  </bdi>
+                )}
               </Show>
             </div>
           </div>
@@ -2330,7 +2342,14 @@ function selectsRowText(row: HTMLElement) {
 function ExecuteOutputRow(props: { output: string }) {
   const i18n = useI18n()
   const [open, setOpen] = createSignal(false)
-  const text = createMemo(() => formatExecuteOutput(props.output).text)
+  const output = createMemo(() => formatExecuteOutput(props.output))
+  const text = () => output().text
+
+  const preview = createMemo(() =>
+    output().json === undefined && output().rest === undefined
+      ? activityText(text().slice(text().lastIndexOf("\n") + 1))
+      : undefined,
+  )
 
   const toggle = (event: { currentTarget: HTMLElement }) => {
     if (selectsRowText(event.currentTarget)) return
@@ -2352,13 +2371,14 @@ function ExecuteOutputRow(props: { output: string }) {
           toggle(event)
         }}
       >
-        <span data-slot="execute-tool-call-marker">
+        <span data-slot="execute-tool-call-marker" aria-hidden="true">
           <span data-slot="execute-tool-call-arrow">›</span>
         </span>
         <span data-slot="execute-tool-call-name">{i18n.t("ui.tool.execute.output")}</span>
         <span data-slot="execute-tool-call-args">
           {i18n.plural("ui.tool.execute.lines", text().split("\n").length)}
         </span>
+        <Show when={preview()}>{(line) => <bdi data-slot="execute-tool-call-args">{line()}</bdi>}</Show>
       </div>
       <Show when={open()}>
         <div data-slot="execute-tool-output">
@@ -2370,12 +2390,13 @@ function ExecuteOutputRow(props: { output: string }) {
 }
 
 function ExecuteCallRow(props: { call?: ExecuteToolCall; error?: string }) {
+  const i18n = useI18n()
   const [open, setOpen] = createSignal(false)
-  const args = createMemo(() => (props.call ? executeToolCallArgs(props.call) : []))
-  const input = createMemo(() => Object.entries(props.call?.input ?? {}))
+  const activity = createMemo(() => props.call && describeActivity(props.call.tool, props.call.input, i18n))
+  const input = createMemo(() => (open() ? Object.entries(props.call?.input ?? {}) : []))
   const failed = () => !props.call || props.call.status === "error"
-  const expandable = () => input().length > 0 || !!props.error
-  const summary = () => (props.call ? args().join(", ") : props.error?.split("\n", 1)[0])
+  const expandable = () => !!props.call || !!props.error
+  const summary = () => activity()?.target ?? activityText(props.error)
 
   const toggle = (event: { currentTarget: HTMLElement }) => {
     if (!expandable() || selectsRowText(event.currentTarget)) return
@@ -2388,7 +2409,6 @@ function ExecuteCallRow(props: { call?: ExecuteToolCall; error?: string }) {
         data-slot="execute-tool-call"
         data-status={failed() ? "error" : props.call?.status}
         data-expanded={open() ? "true" : undefined}
-        dir="ltr"
         role={expandable() ? "button" : undefined}
         tabIndex={expandable() ? 0 : undefined}
         aria-expanded={expandable() ? open() : undefined}
@@ -2399,32 +2419,44 @@ function ExecuteCallRow(props: { call?: ExecuteToolCall; error?: string }) {
           toggle(event)
         }}
       >
-        <Show when={failed()} fallback={<span data-slot="execute-tool-call-marker">›</span>}>
+        <Show
+          when={failed()}
+          fallback={
+            <span data-slot="execute-tool-call-marker" aria-hidden="true">
+              <span data-slot="execute-tool-call-arrow">›</span>
+            </span>
+          }
+        >
           <span data-slot="execute-tool-call-marker">
             <Icon name="outline-hexagonal-warning" size="small" />
           </span>
         </Show>
-        <Show when={props.call}>
-          {(call) => (
-            <span data-slot="execute-tool-call-name">
-              <TextShimmer text={call().tool} active={call().status === "running"} />
-            </span>
+        <Show when={activity()}>
+          {(value) => (
+            <bdi data-slot="execute-tool-call-name">
+              <TextShimmer text={value().action} active={props.call?.status === "running"} />
+            </bdi>
           )}
         </Show>
-        <Show when={!open() && summary()}>
+        <Show when={summary()}>
           {(text) => (
-            <span data-slot="execute-tool-call-args" title={text()}>
-              {props.call ? `[${text()}]` : text()}
-            </span>
+            <bdi data-slot="execute-tool-call-args" dir={activity()?.code ? "ltr" : "auto"} title={text()}>
+              {text()}
+            </bdi>
           )}
         </Show>
-        <Show when={props.error}>
+        <ToolActivityStatus status={failed() ? "error" : props.call?.status} />
+        <Show when={failed()}>
           <span data-slot="execute-tool-call-arrow">›</span>
         </Show>
       </div>
       <Show when={open()}>
-        <Show when={input().length > 0}>
+        <Show when={props.call}>
           <dl data-slot="execute-tool-call-input" dir="ltr">
+            <div data-slot="execute-tool-call-input-entry">
+              <dt>{i18n.t("ui.tool.activity.technicalDetails")}</dt>
+              <dd>{props.call?.tool}</dd>
+            </div>
             <For each={input()}>
               {([key, value]) => (
                 <div data-slot="execute-tool-call-input-entry">
@@ -2518,6 +2550,7 @@ ToolRegistry.register({
               <span data-slot="basic-tool-tool-title">
                 <TextShimmer text={i18n.t("ui.tool.shell")} active={view().pending} />
               </span>
+              <ToolActivityStatus status={view().writingPlaceholder ? undefined : view().basicStatus} />
               <Show when={!open()}>
                 <Show
                   when={view().command}

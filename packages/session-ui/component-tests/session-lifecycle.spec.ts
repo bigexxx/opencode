@@ -8,14 +8,15 @@ for (const [tool, title] of [
   for (const open of [false, true]) {
     story(`keeps ${tool} inside an existing ${open ? "open" : "closed"} group through execution`, async ({ mount }) => {
       const timeline = await mount("current-session-terminal-work--terminal-commands", {
-        args: { existingGroup: true, tool },
+        args: { existingGroup: true, toolGroupsDefaultOpen: true, tool },
       })
 
       const group = timeline.locator('[data-component="collapsed-tool-group"]')
       const trigger = group.locator(':scope > [data-component="collapsible"] > [data-slot="collapsible-trigger"]')
       await expect(group).toHaveAttribute("data-timeline-part-ids", "tool_context_lifecycle")
+      await expect(trigger).toHaveAttribute("aria-expanded", "true")
 
-      if (open) await trigger.click()
+      if (!open) await trigger.click()
       await expect(trigger).toHaveAttribute("aria-expanded", String(open))
       await timeline.getByRole("button", { name: "Start tool", exact: true }).click()
       await expect(group).toHaveAttribute("data-timeline-part-ids", "tool_context_lifecycle,tool_shell_lifecycle")
@@ -90,10 +91,15 @@ story("transitions a streaming shell from writing through command execution", as
   await timeline.getByRole("button", { name: "Run command" }).click()
   await expect(shimmer).toHaveAttribute("data-active", "true")
   await expect(subtitle).toHaveText("printf ready")
+  await expect(tool.locator('[data-slot="tool-activity-status"]')).toHaveText("Running")
   await expect(tool).not.toContainText("Writing command…")
   await timeline.getByRole("button", { name: "Complete command" }).click()
   const summary = timeline.getByRole("button", { name: "Used 1 Shell", exact: true })
   await expect(summary).toHaveAttribute("aria-expanded", "false")
+  const preview = timeline.locator('[data-slot="tool-group-preview"]')
+  await expect(preview).toContainText("Run command")
+  await expect(preview).toContainText("printf ready")
+  await expect(preview).toContainText("Completed")
   await summary.click()
   await expect(subtitle).toHaveText("printf ready")
 })

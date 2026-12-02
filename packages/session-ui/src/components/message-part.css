@@ -1041,7 +1041,10 @@
   }
 
   [data-slot="execute-tool-call-name"] {
-    flex-shrink: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--v2-font-family-sans);
     color: var(--v2-text-text-base);
   }
 
@@ -1049,6 +1052,10 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  [data-kind="output"] > :is([data-slot="execute-tool-call-name"], [data-slot="execute-tool-call-args"]:not(bdi)) {
+    flex-shrink: 0;
   }
 
   [data-slot="execute-tool-call"][role="button"] {
@@ -1102,6 +1109,10 @@
     transition: transform 0.15s ease;
   }
 
+  [dir="rtl"] & [data-slot="execute-tool-call-arrow"] {
+    transform: scaleX(-1);
+  }
+
   [data-slot="execute-tool-call"][aria-expanded="true"] [data-slot="execute-tool-call-arrow"] {
     transform: rotate(90deg);
   }
@@ -1123,6 +1134,88 @@
     padding-inline-start: 20px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+}
+
+[data-slot="tool-group-preview"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-inline-start: 12px;
+  padding-inline-start: 12px;
+  padding-block: 2px 4px;
+  border-inline-start: 1px solid var(--v2-border-border-base);
+  font-size: 13px;
+  line-height: var(--line-height-compact);
+}
+
+[data-slot="tool-activity-action"],
+[data-slot="tool-activity-target"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="tool-activity-action"] {
+  color: var(--v2-text-text-base);
+  font-weight: var(--font-weight-medium);
+}
+
+[data-slot="tool-activity-target"] {
+  color: var(--v2-text-text-muted);
+
+  &[data-code="true"] {
+    font-family: var(--v2-font-family-code);
+    font-weight: 440;
+    letter-spacing: -0.04px;
+  }
+}
+
+[data-slot="tool-activity-status"] {
+  flex-shrink: 0;
+  padding-inline: 5px;
+  border-radius: 4px;
+  font: var(--font-weight-regular) 12px / var(--line-height-compact) var(--v2-font-family-sans);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-muted);
+
+  &[data-status="running"] {
+    color: var(--v2-state-fg-info);
+  }
+
+  &[data-status="error"] {
+    background: var(--v2-state-bg-danger);
+    color: var(--v2-state-fg-danger);
+  }
+}
+
+[data-component="generic-tool-details"] {
+  display: grid;
+  gap: 6px;
+  padding-inline-start: 12px;
+  font-size: 13px;
+  line-height: var(--line-height-base);
+  color: var(--v2-text-text-muted);
+
+  pre {
+    max-height: 240px;
+    overflow: auto;
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--v2-font-family-code);
+  }
+
+  summary {
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--v2-border-border-focus);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
   }
 }
 

@@ -109,6 +109,7 @@ export function createSessionTimelineRowRenderer(input: {
   reasoningMode: Accessor<ReasoningMode>
   shellToolDefaultOpen: Accessor<boolean>
   editToolDefaultOpen: Accessor<boolean>
+  toolGroupsDefaultOpen?: boolean
   timelineDetail?: Accessor<TimelineDetail>
   foldUserMessages?: Accessor<boolean>
   disclosure: {
@@ -464,7 +465,11 @@ export function createSessionTimelineRowRenderer(input: {
               input.disclosure.value(`patch:${path}`) ?? (!!input.timelineDetail && diffOpens(input.timelineDetail()))
             }
             onFileOpenChange={(path, open) => input.disclosure.set(`patch:${path}`, open)}
-            open={input.disclosure.value(key()) === true}
+            open={
+              input.disclosure.value(key()) ??
+              (input.toolGroupsDefaultOpen === true &&
+                parts().some((part) => part.type === "tool" || part.type === "shell" || part.type === "file"))
+            }
             busy={
               phase(row().userMessageID).live &&
               input.projection.lastAssistantGroupKey().get(row().userMessageID) === row().group.key

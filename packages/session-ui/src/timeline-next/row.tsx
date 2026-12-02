@@ -92,6 +92,7 @@ export function createNextTimelineRowRenderer(input: {
   presentation: (message: SessionMessageUser) => SessionUserPresentation | undefined
   actions?: SessionUserActions
   timelineDetail: Accessor<TimelineDetail>
+  toolGroupsDefaultOpen?: boolean
   foldUserMessages?: Accessor<boolean>
   disclosure: {
     value: (key: string) => boolean | undefined
@@ -431,7 +432,11 @@ export function createNextTimelineRowRenderer(input: {
             onToolOpenChange={(id, open) => input.disclosure.set(`${row().group.key}:tool:${id}`, open)}
             fileOpen={(path) => input.disclosure.value(`patch:${path}`) ?? diffOpens(input.timelineDetail())}
             onFileOpenChange={(path, open) => input.disclosure.set(`patch:${path}`, open)}
-            open={input.disclosure.value(key()) === true}
+            open={
+              input.disclosure.value(key()) ??
+              (input.toolGroupsDefaultOpen === true &&
+                parts().some((part) => part.type === "tool" || part.type === "file"))
+            }
             onOpenChange={(open) => input.disclosure.set(key(), open)}
             onSizeChange={onSizeChange}
             onRevealShell={input.revealPart}

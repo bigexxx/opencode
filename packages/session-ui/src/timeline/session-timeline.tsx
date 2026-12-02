@@ -15,6 +15,7 @@ export type SessionTimelineProps = {
   reasoningMode?: ReasoningMode
   shellToolDefaultOpen?: boolean
   editToolDefaultOpen?: boolean
+  toolGroupsDefaultOpen?: boolean
   timelineDetail?: TimelineDetail
   turnDiffs?: boolean
   class?: string
@@ -46,6 +47,9 @@ export function SessionTimeline(props: SessionTimelineProps) {
     disclosure: {
       value: (key) => toolOpen[key],
       set: (key, open) => setToolOpen(key, open),
+    },
+    get toolGroupsDefaultOpen() {
+      return props.toolGroupsDefaultOpen
     },
   })
 

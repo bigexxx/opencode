@@ -15,6 +15,7 @@ import {
 import { createShellFollower } from "../../tools/shell-output"
 import { BasicTool } from "../../components/basic-tool"
 import { ConsoleOutput, ShellSubmessage, toolInput, toolMetadata, type ToolProps } from "../../tools/tool-renderer"
+import { ToolActivityStatus } from "../../tools/activity"
 
 /**
  * An agent's shell call is a row of activity, as in the current timeline: Shell, then its command, cut to the row while
@@ -49,6 +50,9 @@ export function ShellTool(props: ToolProps) {
             <span data-slot="basic-tool-tool-title">
               <TextShimmer text={i18n.t("ui.tool.shell")} active={run.view().pending} />
             </span>
+            <Show when={!outcome() && !run.view().writingPlaceholder}>
+              <ToolActivityStatus status={run.view().basicStatus} />
+            </Show>
             <Show when={!open()}>
               <Show
                 when={run.view().command}

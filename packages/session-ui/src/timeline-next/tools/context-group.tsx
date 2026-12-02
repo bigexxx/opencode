@@ -30,6 +30,7 @@ import { activityLabel, activityText, usedLabel } from "./activity-label"
 import { FileGroup } from "./file-group"
 import { ThoughtRow } from "./thought"
 import { ToolDisplay } from "./tool-display"
+import { ToolGroupPreview } from "../../tools/activity"
 
 /** A part of an activity group: a call, a thought, a notice, or background work reporting back. */
 export type ActivityGroupPart = ContextGroupPart | { type: "event"; id: string; event: TimelineEvent }
@@ -323,6 +324,9 @@ export function ContextGroup(props: {
               </Index>
             </div>
           </BasicTool>
+          <Show when={!props.open}>
+            <ToolGroupPreview parts={props.parts} />
+          </Show>
         </div>
       </Show>
     </Show>

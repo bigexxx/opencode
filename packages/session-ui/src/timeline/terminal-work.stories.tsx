@@ -323,6 +323,7 @@ function InteractiveCommandStory(props: {
   expanded?: boolean
   streaming?: boolean
   existingGroup?: boolean
+  toolGroupsDefaultOpen?: boolean
   tool?: "shell" | "execute" | "subagent"
 }) {
   const initialPhase = (): "streaming" | "input" | "running" | "completed" =>
@@ -412,14 +413,25 @@ function InteractiveCommandStory(props: {
         </button>
       </div>
       <CurrentSessionProviders document={document()}>
-        <SessionTimeline document={document()} shellToolDefaultOpen={props.expanded} />
+        <SessionTimeline
+          document={document()}
+          shellToolDefaultOpen={props.expanded}
+          toolGroupsDefaultOpen={props.toolGroupsDefaultOpen}
+        />
       </CurrentSessionProviders>
     </section>
   )
 }
 
 export const TerminalCommands = {
-  args: { scenario: "command", expanded: false, streaming: false, existingGroup: false, tool: "shell" },
+  args: {
+    scenario: "command",
+    expanded: false,
+    streaming: false,
+    existingGroup: false,
+    toolGroupsDefaultOpen: false,
+    tool: "shell",
+  },
   argTypes: {
     scenario: { control: "select", options: ["command", "collapsed"] },
     tool: { control: "select", options: ["shell", "execute", "subagent"] },
@@ -429,6 +441,7 @@ export const TerminalCommands = {
     expanded: boolean
     streaming: boolean
     existingGroup: boolean
+    toolGroupsDefaultOpen: boolean
     tool: "shell" | "execute" | "subagent"
   }) => (
     <Show when={args.scenario !== "collapsed"} fallback={<CollapsedShell.render />}>

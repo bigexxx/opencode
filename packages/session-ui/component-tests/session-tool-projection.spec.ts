@@ -18,6 +18,14 @@ story("renders every admitted tool family and hides timeline-only exclusions", a
     await expect(timeline.locator(`[data-timeline-part-id="tool_family_${id}"]`), id).toBeVisible()
   }
 
+  const custom = timeline.locator('[data-timeline-part-id="tool_family_custom"]')
+  await expect(custom.getByRole("button", { name: /Custom mcp tool.*Completed.*timeline/ })).toBeVisible()
+  await custom.getByRole("button", { name: /Custom mcp tool/ }).click()
+  await expect(custom.getByText("Technical details", { exact: true })).toBeVisible()
+  await expect(custom.getByText("custom_mcp_tool", { exact: false })).toBeHidden()
+  await custom.getByText("Technical details", { exact: true }).click()
+  await expect(custom.getByText("custom_mcp_tool", { exact: false })).toBeVisible()
+
   const files = timeline.locator(
     '[data-timeline-part-ids="tool_family_edit,tool_family_write,tool_family_write_extra,tool_family_patch"]',
   )
@@ -53,7 +61,7 @@ story("lists a failed execute's calls and keeps its error under the failed call"
   const failed = timeline.locator('[data-timeline-part-id="tool_execute_failed_url"]')
   const call = failed.locator('[data-slot="execute-tool-call"]')
   // Executions open by default, so the calls show without expanding the row.
-  await expect(call).toHaveText([/browser\.tabs\.open/])
+  await expect(call).toHaveText([/Open page.*file:\/\/\/C:.*Failed/])
   await expect(call).toHaveAttribute("data-status", "error")
   await expect(timeline.locator('[data-kind="tool-error-card"]')).toHaveCount(0)
 
@@ -65,6 +73,7 @@ story("lists a failed execute's calls and keeps its error under the failed call"
   await expect(failed.locator('[data-slot="execute-tool-call-input"]')).toContainText(
     "url:file:///C:/tmp/opencode/throne-of-glass-luke.html",
   )
+  await expect(failed.locator('[data-slot="execute-tool-call-input"]')).toContainText("browser.tabs.open")
   await expect(error).toContainText(
     "The connected server must be able to reach the address; localhost refers to that server.",
   )
@@ -229,7 +238,7 @@ story("keeps long execute calls inside the tool and shows the script output", as
   const tool = timeline.locator('[data-timeline-part-id="tool_execute_long_call"]')
   const calls = tool.locator('[data-component="execute-tool-calls"]')
   const rows = calls.locator('[data-slot="execute-tool-call"]')
-  await expect(rows).toHaveText([/mesh\.exec/, /Output\s*3 lines/])
+  await expect(rows).toHaveText([/Run command · Mesh.*blade.*Completed/, /Output.*3 lines.*Cleanup finished on blade/])
 
   // The script output stays collapsed until its row is expanded.
   const result = calls.locator('[data-slot="bash-result"]')
@@ -278,7 +287,11 @@ story("opens execute rows while a text field elsewhere keeps its selection", asy
 
 story("keeps an execute row closed when the press selects its text", async ({ mount }) => {
   const timeline = await mount("current-session-terminal-work--execute-code")
-  const row = timeline.locator('[data-timeline-part-id="tool_execute_long_call"] [data-slot="execute-tool-call"]').first()
+
+  const row = timeline
+    .locator('[data-timeline-part-id="tool_execute_long_call"] [data-slot="execute-tool-call"]')
+    .first()
+
   const name = await row.locator('[data-slot="execute-tool-call-name"]').boundingBox()
 
   if (!name) throw new Error("The execute call has no name to select")

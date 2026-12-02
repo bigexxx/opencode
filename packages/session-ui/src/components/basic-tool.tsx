@@ -1,10 +1,10 @@
 import { createMemo, For, Match, Show, Switch, type Accessor, type JSX } from "solid-js"
-import { Option, Schema } from "effect"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Collapsible } from "@opencode/ui/collapsible"
 import type { IconProps } from "@opencode/ui/icon"
 import { TextShimmer } from "@opencode/ui/text-shimmer"
 import { createDisclosure } from "./disclosure"
+import { describeActivity, ToolActivityStatus } from "../tools/activity"
 
 export type TriggerTitle = {
   title: string
@@ -156,7 +156,7 @@ export function BasicTool(props: BasicToolProps) {
   return (
     <Collapsible
       open={open()}
-      onOpenChange={props.locked ? undefined : disclosure.setOpen}
+      onOpenChange={disclosure.setOpen}
       class="tool-collapsible"
       data-compact={props.compact ? "true" : undefined}
       data-rail={props.rail === false ? "false" : undefined}
@@ -221,38 +221,53 @@ export function BasicTool(props: BasicToolProps) {
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- see SAFETY above
 type GenericToolInput = Record<string, unknown>
 
-const labelKeys = ["description", "query", "url", "path", "pattern", "name"]
-
-const labelValue = Schema.decodeUnknownOption(Schema.NonEmptyString)
-
-const argValue = Schema.decodeUnknownOption(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
-
-function label(input: GenericToolInput | undefined) {
-  return labelKeys.flatMap((key) => Option.toArray(labelValue(input?.[key])))[0]
-}
-
-function args(input: GenericToolInput | undefined) {
-  if (!input) return []
-
-  return Object.entries(input)
-    .filter(([key]) => !labelKeys.includes(key))
-    .flatMap(([key, value]) => Option.toArray(argValue(value)).map((arg) => `${key}=${arg}`))
-    .slice(0, 3)
-}
-
-export function GenericTool(props: { tool: string; status?: string; hideDetails?: boolean; input?: GenericToolInput }) {
+export function GenericTool(
+  props: Pick<BasicToolProps, "status" | "hideDetails" | "open" | "onOpenChange" | "defaultOpen"> & {
+    tool: string
+    input?: GenericToolInput
+    output?: string
+  },
+) {
   const i18n = useI18n()
+  const activity = createMemo(() => describeActivity(props.tool, props.input, i18n))
 
   return (
     <BasicTool
+      {...props}
       icon="mcp"
-      status={props.status}
-      trigger={{
-        title: i18n.t("ui.basicTool.called", { tool: props.tool }),
-        subtitle: label(props.input),
-        args: args(props.input),
-      }}
-      hideDetails={props.hideDetails}
-    />
+      defer
+      allowOpenWhilePending
+      hasContent
+      trigger={
+        <div data-slot="basic-tool-tool-info-main">
+          <bdi data-slot="tool-activity-action">{activity().action}</bdi>
+          <ToolActivityStatus status={props.status} />
+          <bdi data-slot="tool-activity-target" dir={activity().code ? "ltr" : "auto"} data-code={activity().code}>
+            {activity().target}
+          </bdi>
+        </div>
+      }
+    >
+      <div data-component="generic-tool-details">
+        <Show when={props.output}>
+          {(output) => (
+            <>
+              <div>{i18n.t("ui.tool.execute.output")}</div>
+              <pre data-scrollable dir="auto">
+                {output()}
+              </pre>
+            </>
+          )}
+        </Show>
+        <details>
+          <summary>{i18n.t("ui.tool.activity.technicalDetails")}</summary>
+          <pre data-scrollable dir="ltr">
+            {props.tool}
+            {"\n"}
+            {JSON.stringify(props.input ?? {}, null, 2)}
+          </pre>
+        </details>
+      </div>
+    </BasicTool>
   )
 }

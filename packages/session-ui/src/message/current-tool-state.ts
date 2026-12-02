@@ -73,24 +73,6 @@ export function executeToolCalls(metadata: ToolProps["metadata"]): ExecuteToolCa
   return calls.flatMap((call) => Option.toArray(decodeExecuteCall(call)))
 }
 
-const isCallArg = Schema.is(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
-
-export function executeToolCallArgs(call: ExecuteToolCall) {
-  return Object.entries(call.input ?? {})
-    .filter(([, value]) => isCallArg(value))
-    .map(([key, value]) => `${key}=${String(value).replace(/\s+/g, " ")}`)
-}
-
-// Collapsed rows name the failed call, or else the latest one.
-export function executeToolSubtitle(calls: readonly ExecuteToolCall[]) {
-  const call = calls.find((item) => item.status === "error") ?? calls.at(-1)
-
-  if (!call) return undefined
-  const args = executeToolCallArgs(call)
-
-  return args.length ? `${call.tool} [${args.join(", ")}]` : call.tool
-}
-
 export function currentToolHasLoadedFiles(tool: SessionMessageAssistantTool) {
   if (tool.name !== "read" || tool.state.status !== "completed") return false
   const loaded = tool.state.metadata?.loaded

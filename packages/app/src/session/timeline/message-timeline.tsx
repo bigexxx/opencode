@@ -322,6 +322,7 @@ function MessageTimelineView(
 
   const rowInput = {
     foldUserMessages: settings.general.foldUserMessages,
+    toolGroupsDefaultOpen: platform.platform === "desktop",
     sessionID: () => sessionID()!,
     status: sessionStatus,
     projection,
