@@ -610,6 +610,17 @@ export type ExperimentalSessionWaitOperation<E = never> = (
   input: ExperimentalSessionWaitInput,
 ) => Effect.Effect<ExperimentalSessionWaitOutput, E>
 
+export type ExperimentalSessionRevertPreviewInput = {
+  readonly sessionID: Session.ID
+  readonly messageID: SessionMessage.ID
+  readonly files?: boolean | undefined
+  readonly context?: number | undefined
+}
+export type ExperimentalSessionRevertPreviewOutput = ReadonlyArray<FileDiff.Info>
+export type ExperimentalSessionRevertPreviewOperation<E = never> = (
+  input: ExperimentalSessionRevertPreviewInput,
+) => Effect.Effect<ExperimentalSessionRevertPreviewOutput, E>
+
 export type ExperimentalSessionInstructionsEntryListInput = { readonly sessionID: Session.ID }
 export type ExperimentalSessionInstructionsEntryListOutput = ReadonlyArray<InstructionEntry.Info>
 export type ExperimentalSessionInstructionsEntryListOperation<E = never> = (
@@ -1471,6 +1482,7 @@ export interface ExperimentalSessionApi<E = never> {
   readonly export: ExperimentalSessionExportOperation<E>
   readonly skill: ExperimentalSessionSkillOperation<E>
   readonly wait: ExperimentalSessionWaitOperation<E>
+  readonly revert: { readonly preview: ExperimentalSessionRevertPreviewOperation<E> }
   readonly instructions: {
     readonly entry: {
       readonly list: ExperimentalSessionInstructionsEntryListOperation<E>

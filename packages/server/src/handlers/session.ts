@@ -472,6 +472,21 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.revert.preview",
+        Effect.fn(function* (ctx) {
+          return {
+            data: yield* session.revert
+              .preview({ ...ctx.params, ...ctx.query })
+              .pipe(
+                Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.MessageNotFoundError", missingMessage),
+                Effect.catchTag("Snapshot.Error", failedSnapshot("preview session revert", ctx.params.sessionID)),
+                locationErrors,
+              ),
+          }
+        }),
+      )
+      .handle(
         "session.revert.clear",
         Effect.fn(function* (ctx) {
           yield* Effect.log("session.revert.clear", { sessionID: ctx.params.sessionID })

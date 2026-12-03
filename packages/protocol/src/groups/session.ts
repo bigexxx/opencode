@@ -533,6 +533,31 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         ),
     )
     .add(
+      HttpApiEndpoint.get("session.revert.preview", "/api/experimental/session/:sessionID/revert/preview", {
+        params: { sessionID: Session.ID },
+        query: Schema.Struct({
+          messageID: SessionMessage.ID,
+          files: BooleanFromString.pipe(Schema.optional).annotate({
+            description: "Preview staging with the same files value. Defaults to true.",
+          }),
+          context: Schema.NumberFromString.pipe(Schema.decodeTo(NonNegativeInt), Schema.optional).annotate({
+            description: "Unchanged lines around each hunk. Defaults to 3, as in the patches staging records.",
+          }),
+        }),
+        success: Schema.Struct({ data: Schema.Array(FileDiff.Info) }),
+        error: [MessageNotFoundError, SessionNotFoundError, UnknownError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.session.revert.preview",
+            summary: "Preview session revert",
+            description:
+              "Experimental: may change without compatibility guarantees. Diff the working copy against the files that staging a revert at this message would restore, without changing anything.",
+          }),
+        ),
+    )
+    .add(
       HttpApiEndpoint.delete("session.revert.clear", "/api/session/:sessionID/revert", {
         params: { sessionID: Session.ID },
         success: HttpApiSchema.NoContent,

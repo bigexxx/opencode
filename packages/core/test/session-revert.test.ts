@@ -92,7 +92,13 @@ describe("Session.revert files", () => {
           })
 
           yield* Effect.promise(() => Bun.write(path.join(directory, "unrelated.txt"), "Keep this later edit.\n"))
+          const preview = yield* session.revert.preview({ sessionID: created.id, messageID: prompt.id })
+          expect(
+            yield* session.revert.preview({ sessionID: created.id, messageID: prompt.id, files: false }),
+          ).toEqual([])
+          expect(yield* Effect.promise(() => Bun.file(renamed).exists())).toBe(true)
           const reverted = yield* session.revert.stage({ sessionID: created.id, messageID: prompt.id })
+          expect(preview).toEqual(reverted.files ?? [])
           expect({
             original: yield* Effect.promise(() => Bun.file(original).exists()),
             renamed: yield* Effect.promise(() => Bun.file(renamed).exists()),

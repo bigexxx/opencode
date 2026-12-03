@@ -4067,6 +4067,15 @@ export type ExperimentalSessionWaitInput = { readonly sessionID: string }
 
 export type ExperimentalSessionWaitOutput = void
 
+export type ExperimentalSessionRevertPreviewInput = {
+  readonly sessionID: string
+  readonly messageID: string
+  readonly files?: boolean | undefined
+  readonly context?: number | undefined
+}
+
+export type ExperimentalSessionRevertPreviewOutput = { data: Array<FileDiffInfo> }["data"]
+
 export type ExperimentalSessionInstructionsEntryListInput = { readonly sessionID: string }
 
 export type ExperimentalSessionInstructionsEntryListOutput = { data: Array<InstructionEntryInfo> }["data"]

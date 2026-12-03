@@ -103,6 +103,8 @@ import type {
   ExperimentalSessionSkillOutput,
   ExperimentalSessionWaitInput,
   ExperimentalSessionWaitOutput,
+  ExperimentalSessionRevertPreviewInput,
+  ExperimentalSessionRevertPreviewOutput,
   ExperimentalSessionInstructionsEntryListInput,
   ExperimentalSessionInstructionsEntryListOutput,
   ExperimentalSessionInstructionsEntryPutInput,
@@ -871,6 +873,18 @@ const EndpointExperimentalSessionWait = (raw: RawClient["server.session"]) => (i
     raw["session.wait"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointExperimentalSessionRevertPreview =
+  (raw: RawClient["server.session"]) => (input: ExperimentalSessionRevertPreviewInput) =>
+    preserveEffect<ExperimentalSessionRevertPreviewOutput>()(
+      raw["session.revert.preview"]({
+        params: { sessionID: input["sessionID"] },
+        query: { messageID: input["messageID"], files: input["files"], context: input["context"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalSessionInstructionsEntryList =
   (raw: RawClient["server.session"]) => (input: ExperimentalSessionInstructionsEntryListInput) =>
     preserveEffect<ExperimentalSessionInstructionsEntryListOutput>()(
@@ -917,6 +931,7 @@ const adaptGroupExperimentalSession = (raw: RawClient["server.session"]) => ({
   export: EndpointExperimentalSessionExport(raw),
   skill: EndpointExperimentalSessionSkill(raw),
   wait: EndpointExperimentalSessionWait(raw),
+  revert: { preview: EndpointExperimentalSessionRevertPreview(raw) },
   instructions: {
     entry: {
       list: EndpointExperimentalSessionInstructionsEntryList(raw),

@@ -32,11 +32,7 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
     const snapshot = yield* Snapshot.Service
     const original = input.session.revert?.snapshot ?? (yield* snapshot.capture())
     const next = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID })
-    const restore = new Map<RelativePath, Snapshot.ID>()
-    if (original) {
-      for (const file of input.session.revert?.files ?? []) restore.set(RelativePath.make(file.file), original)
-    }
-    if (input.files !== false) for (const [file, tree] of next) restore.set(file, tree)
+    const restore = targets(input.session, next, input.files)
     if (restore.size) yield* snapshot.restore({ files: restore })
     const paths = input.files === false ? [] : Array.from(next.keys())
     const files = original
@@ -52,6 +48,34 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
       revert,
     })
     return revert
+  }).pipe(instances.provide(input.session))
+})
+
+/**
+ * Diff the working copy against the state `stage` with the same input would leave, without touching any file.
+ * Each file compares with the tree it would be restored from, so edits made after the agent's are included.
+ */
+export const preview = Effect.fn("SessionRevert.preview")(function* (input: {
+  session: SessionSchema.Info
+  messageID: SessionMessage.ID
+  files?: boolean
+  context?: number
+}) {
+  const instances = yield* Instance.Service
+  const database = yield* Database.Service
+
+  return yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const next = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID })
+    const restore = targets(input.session, next, input.files)
+    if (!restore.size) return []
+    const current = yield* snapshot.capture()
+    if (!current) return []
+    const trees = Map.groupBy(restore, ([, tree]) => tree)
+    const diffs = yield* Effect.forEach(trees, ([tree, files]) =>
+      snapshot.diff({ from: current, to: tree, paths: files.map(([file]) => file), context: input.context }),
+    )
+    return diffs.flat().toSorted((a, b) => a.file.localeCompare(b.file))
   }).pipe(instances.provide(input.session))
 })
 
@@ -79,6 +103,16 @@ export const commit = Effect.fn("SessionRevert.commit")(function* (bus: Bus.Inte
     to: session.revert.messageID,
   })
 })
+
+// A staged revert's files go back to its original state first; the new boundary's files then take precedence.
+function targets(session: SessionSchema.Info, next: ReadonlyMap<RelativePath, Snapshot.ID>, files?: boolean) {
+  const original = session.revert?.snapshot
+  const restore = new Map<RelativePath, Snapshot.ID>(
+    original ? (session.revert?.files ?? []).map((file) => [RelativePath.make(file.file), original]) : [],
+  )
+  if (files !== false) for (const [file, tree] of next) restore.set(file, tree)
+  return restore
+}
 
 const plan = Effect.fn("SessionRevert.plan")(function* (db: Database.Interface["db"], input: BoundaryInput) {
   const boundary = yield* db

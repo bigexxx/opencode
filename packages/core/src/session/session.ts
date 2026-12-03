@@ -303,6 +303,16 @@ export const make = Effect.fn("Session.make")(function* () {
       Effect.provideService(Bus.Service, bus),
     )
   })
+  const preview = Effect.fn("Session.revert.preview")(function* (
+    sessionID: SessionSchema.ID,
+    input: { messageID: SessionMessage.ID; files?: boolean; context?: number },
+  ) {
+    const session = yield* get(sessionID)
+    return yield* SessionRevert.preview({ session, ...input }).pipe(
+      Effect.provideService(Instance.Service, instances),
+      Effect.provideService(Database.Service, database),
+    )
+  })
   const clear = Effect.fn("Session.revert.clear")(function* (sessionID: SessionSchema.ID) {
     const session = yield* get(sessionID)
     if (yield* execution.isActive(sessionID)) return yield* new BusyError({ sessionID })
@@ -317,7 +327,7 @@ export const make = Effect.fn("Session.make")(function* () {
     if (yield* execution.isActive(sessionID)) return yield* new BusyError({ sessionID })
     return yield* SessionRevert.commit(bus, session)
   })
-  const revert = { stage, clear, commit }
+  const revert = { stage, preview, clear, commit }
   const operations = {
     get,
     message,
@@ -368,9 +378,10 @@ export const make = Effect.fn("Session.make")(function* () {
     const steerInbox = operations.steerInbox.bind(undefined, sessionID)
     const queueInbox = operations.queueInbox.bind(undefined, sessionID)
     const stage = operations.revert.stage.bind(undefined, sessionID)
+    const preview = operations.revert.preview.bind(undefined, sessionID)
     const clear = operations.revert.clear.bind(undefined, sessionID)
     const commit = operations.revert.commit.bind(undefined, sessionID)
-    const revert = { stage, clear, commit }
+    const revert = { stage, preview, clear, commit }
 
     return {
       id: sessionID,

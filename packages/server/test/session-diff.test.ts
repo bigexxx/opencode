@@ -96,5 +96,12 @@ it.live("serves turn diffs by user message with range validation", () =>
       body: { _tag: "MessageNotFoundError" },
     })
     expect((yield* request(`/api/session/${Session.ID.create()}/diff`)).status).toBe(404)
+
+    const preview = (query: string) => request(`/api/experimental/session/${sessionID}/revert/preview${query}`)
+    expect(yield* preview(`?messageID=${ids.user}&files=false&context=3`)).toEqual({ status: 200, body: { data: [] } })
+    expect(yield* preview(`?messageID=${SessionMessage.ID.create()}`)).toMatchObject({
+      status: 404,
+      body: { _tag: "MessageNotFoundError" },
+    })
   }),
 )

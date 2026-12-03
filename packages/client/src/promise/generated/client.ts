@@ -97,6 +97,8 @@ import type {
   ExperimentalSessionSkillOutput,
   ExperimentalSessionWaitInput,
   ExperimentalSessionWaitOutput,
+  ExperimentalSessionRevertPreviewInput,
+  ExperimentalSessionRevertPreviewOutput,
   ExperimentalSessionInstructionsEntryListInput,
   ExperimentalSessionInstructionsEntryListOutput,
   ExperimentalSessionInstructionsEntryPutInput,
@@ -1155,6 +1157,20 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+        revert: {
+          preview: (input: ExperimentalSessionRevertPreviewInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalSessionRevertPreviewOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/revert/preview`,
+                query: { messageID: input["messageID"], files: input["files"], context: input["context"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 500],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+        },
         instructions: {
           entry: {
             list: (input: ExperimentalSessionInstructionsEntryListInput, requestOptions?: RequestOptions) =>
