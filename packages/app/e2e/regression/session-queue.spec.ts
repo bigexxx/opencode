@@ -1150,6 +1150,14 @@ test("reverting to another prompt replaces the file chips of an earlier restore"
     ["msg_queue_first", "First prompt", 0, "Revert to here"],
   ] as const) {
     await chooseUserMessageAction(page, userRow(page, id), action)
+
+    // Reverting past the newest prompt asks first.
+    if (action === "Revert to here") {
+      const dialog = page.getByRole("dialog", { name: "Revert to this message" })
+      await expect(dialog.getByText("No files will change.")).toBeVisible()
+      await dialog.getByRole("button", { name: "Revert", exact: true }).click()
+    }
+
     await expect(view.input).toHaveText(text)
     await expect(chip).toHaveCount(chips)
   }

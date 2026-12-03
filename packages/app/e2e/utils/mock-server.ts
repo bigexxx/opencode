@@ -104,6 +104,8 @@ export interface MockServerConfig {
   message?: (sessionID: string, messageID: string) => SessionMessageInfo | undefined
   onMessage?: (input: { sessionID: string; messageID: string }) => void
   onRevertStage?: (input: { sessionID: string; messageID: string }) => void
+  /** Files the revert dialog lists; `files` is false when it keeps the working copy. Defaults to none. */
+  revertPreview?: (input: { sessionID: string; messageID: string; files: boolean }) => unknown[]
   onSession?: (sessionID: string) => void
   events?: () => OpenCodeEvent[]
   eventRetry?: number
@@ -1474,6 +1476,15 @@ function mockHandlers(
             Effect.as({ data: { messageID } }),
           )
         },
+        sessionRevertPreview: (ctx) =>
+          Effect.sync(() => ({
+            data:
+              config.revertPreview?.({
+                sessionID: ctx.params.sessionID,
+                messageID: ctx.query.messageID,
+                files: ctx.query.files !== "false",
+              }) ?? [],
+          })),
         sessionRevertClear: () => noContent,
         sessionRevertCommit: () => noContent,
         messageGet: (ctx) =>

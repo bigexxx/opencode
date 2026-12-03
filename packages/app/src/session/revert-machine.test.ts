@@ -34,10 +34,16 @@ const undo = (revertMessageID?: string, inboxIDs = new Set<string>()): SessionRe
   inboxIDs,
 })
 
-const rewindTo = (messageID: string, revertMessageID?: string, inboxIDs = new Set<string>()): SessionRevertEvent => ({
+const rewindTo = (
+  messageID: string,
+  revertMessageID?: string,
+  inboxIDs = new Set<string>(),
+  files = true,
+): SessionRevertEvent => ({
   type: "rewind.to",
   messageID,
   revertMessageID,
+  files,
   messages,
   inboxIDs,
 })
@@ -106,12 +112,18 @@ describe("transitionSessionRevert", () => {
       status: "running",
       attempt: 2,
       echoes: ["msg_3", "msg_2"],
-      operation: { type: "rewind", message: m2, prior: "msg_3" },
+      operation: { type: "rewind", message: m2, prior: "msg_3", files: true },
       known: { boundary: "msg_3" },
     })
     expect(steps[2].effects).toEqual([
       { type: "toast.dismiss" },
-      { type: "operation.run", attempt: 2, operation: { type: "rewind", message: m2, prior: "msg_3" } },
+      { type: "operation.run", attempt: 2, operation: { type: "rewind", message: m2, prior: "msg_3", files: true } },
+    ])
+  })
+
+  test("a rewind chosen to keep files stages without restoring them", () => {
+    expect(last([rewindTo("msg_2", undefined, new Set(), false)]).effects).toEqual([
+      { type: "operation.run", attempt: 1, operation: { type: "rewind", message: m2, prior: undefined, files: false } },
     ])
   })
 

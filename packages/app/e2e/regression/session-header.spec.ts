@@ -763,6 +763,45 @@ test.describe("revert", () => {
     expect(settles).toEqual(["/interrupt", "/wait", "/revert/stage"])
   })
 
+  test("reverting to an earlier prompt confirms whether to restore files, listing the files that would change", async ({
+    page,
+  }) => {
+    const previews: { messageID: string; files: boolean }[] = []
+
+    const { session } = await openSession(page, {
+      ...workspace,
+      revertPreview: (input) => {
+        previews.push({ messageID: input.messageID, files: input.files })
+
+        return input.files
+          ? [{ file: "src/app.ts", status: "modified", additions: 1, deletions: 2, patch: "" }]
+          : []
+      },
+    })
+
+    await chooseUserMessageAction(page, page.locator('[data-message-id="msg_first"]'), "Revert to here")
+    const dialog = page.getByRole("dialog", { name: "Revert to this message" })
+    await expect(dialog.getByText("1 file will change")).toBeVisible()
+    await expect(dialog.getByRole("button", { name: /src\/app\.ts/ })).toBeVisible()
+
+    await dialog.getByRole("button", { name: "Keep files" }).click()
+    await expect(dialog.getByText("No files will change.")).toBeVisible()
+
+    const stage = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" && new URL(request.url()).pathname === `/api/session/${session.id}/revert/stage`,
+    )
+
+    await dialog.getByRole("button", { name: "Revert", exact: true }).click()
+    expect((await stage).postDataJSON()).toEqual({ messageID: "msg_first", files: false })
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole("textbox", { name: "Prompt" })).toHaveText("First prompt")
+    expect(previews).toEqual([
+      { messageID: "msg_first", files: true },
+      { messageID: "msg_first", files: false },
+    ])
+  })
+
   test("Undo on the Reverted toast clears the revert and puts the draft back before the staged event arrives", async ({
     page,
   }) => {

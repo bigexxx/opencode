@@ -405,7 +405,7 @@ export function CurrentUserMessageDisplay(props: {
 
     if (kind === "remove") return props.actions?.pending?.remove(input)
 
-    if (kind === "revert") return props.actions?.revert?.(input)
+    if (kind === "revert") return props.actions?.revert?.({ ...input, latest: !!props.latest })
 
     return props.actions?.fork?.(input)
   }

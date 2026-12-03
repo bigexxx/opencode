@@ -154,7 +154,7 @@ export function createSessionRevert(input: {
       return
     }
 
-    // Rewinding also puts the files back, so offer the way out right where it happened.
+    // A rewind can also put files back, so offer the way out right where it happened.
     if (effect.type === "toast.showRewound") {
       rewound = {
         sessionID,
@@ -247,7 +247,10 @@ export function createSessionRevert(input: {
       // failure instead of waiting on work that was never interrupted.
       await server.api.session.interrupt({ sessionID }, { signal })
       await server.api.experimental.session.wait({ sessionID }, { signal })
-      await server.api.session.revert.stage({ sessionID, messageID: operation.message.id }, { signal })
+      await server.api.session.revert.stage(
+        { sessionID, messageID: operation.message.id, files: operation.files },
+        { signal },
+      )
 
       // Like the TUI, pending inputs are left alone: the revert hides them, committing it drops them, and redo
       // delivers them.
@@ -278,10 +281,11 @@ export function createSessionRevert(input: {
   }
 
   return {
-    to: (messageID: string, sessionID = input.session.identity.params.id) =>
+    to: (messageID: string, sessionID = input.session.identity.params.id, files = true) =>
       request(sessionID, (id) => ({
         type: "rewind.to",
         messageID,
+        files,
         revertMessageID: data.session.get(id)?.revert?.messageID,
         ...snapshot(id),
       })),

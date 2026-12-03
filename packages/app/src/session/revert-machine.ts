@@ -23,7 +23,13 @@ export type RevertEcho = string | undefined
 export type SessionRevertOperation =
   /** An undelivered prompt has no history to rewind, so it is withdrawn from the inbox instead. */
   | { readonly type: "withdraw"; readonly message: SessionMessageUser }
-  | { readonly type: "rewind"; readonly message: SessionMessageUser; readonly prior: string | undefined }
+  /** `files: false` keeps the working copy and rewinds only the conversation. */
+  | {
+      readonly type: "rewind"
+      readonly message: SessionMessageUser
+      readonly prior: string | undefined
+      readonly files: boolean
+    }
   | { readonly type: "redo" }
   /** The Rewound toast's Undo: restage the earlier boundary and put the draft from before the rewind back. */
   | { readonly type: "undo-rewind"; readonly prior: string | undefined; readonly draft: RevertDraftSnapshot }
@@ -66,6 +72,7 @@ export type SessionRevertEvent =
       readonly type: "rewind.to"
       readonly messageID: string
       readonly revertMessageID: string | undefined
+      readonly files: boolean
     } & RevertMessages)
   | ({ readonly type: "undo.requested"; readonly revertMessageID: string | undefined } & RevertMessages)
   | { readonly type: "redo.requested"; readonly revertMessageID: string | undefined }
@@ -114,7 +121,7 @@ export function transitionSessionRevert(state: SessionRevertState, event: Sessio
 
     return start(
       state,
-      rewindOrWithdraw(message, event.inboxIDs, effectiveRevertMessageID(state, event.revertMessageID)),
+      rewindOrWithdraw(message, event.inboxIDs, effectiveRevertMessageID(state, event.revertMessageID), event.files),
     )
   }
 
@@ -125,7 +132,7 @@ export function transitionSessionRevert(state: SessionRevertState, event: Sessio
 
     if (!message) return unchanged(state)
 
-    return start(state, rewindOrWithdraw(message, event.inboxIDs, boundary))
+    return start(state, rewindOrWithdraw(message, event.inboxIDs, boundary, true))
   }
 
   if (event.type === "redo.requested") {
@@ -285,10 +292,11 @@ function rewindOrWithdraw(
   message: SessionMessageUser,
   inboxIDs: ReadonlySet<string>,
   prior: string | undefined,
+  files: boolean,
 ): SessionRevertOperation {
   if (inboxIDs.has(message.id)) return { type: "withdraw", message }
 
-  return { type: "rewind", message, prior }
+  return { type: "rewind", message, prior, files }
 }
 
 // Claims the Session synchronously, so a second request before the first await is refused.

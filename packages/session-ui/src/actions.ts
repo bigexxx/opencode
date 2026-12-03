@@ -38,7 +38,8 @@ export type SessionUserActions = {
   openAttachment?: (file: PromptAttachment) => void
   /** Opens the model picker, which a budget notice offers when a budget pauses the model in use. */
   chooseModel?: () => void
-  revert?: (input: { sessionID: string; messageID: string }) => Promise<void> | void
+  /** `latest` marks the newest sent prompt, which the menu offers to undo rather than revert to. */
+  revert?: (input: { sessionID: string; messageID: string; latest: boolean }) => Promise<void> | void
   /** Starts a new session with the history before this message and its prompt in the composer. */
   fork?: (input: { sessionID: string; messageID: string }) => Promise<void> | void
   /**

@@ -35,6 +35,7 @@ import type { SessionScreenLayout } from "../screen-layout"
 import { syncPromptModel } from "../session-model-helpers"
 import type { SessionTimelineInteraction } from "../timeline/interaction"
 import { createSessionRevert } from "../revert"
+import { RevertDialog } from "../revert-dialog"
 import { useSessionFork } from "../fork"
 import { SessionComposerRegion } from "./session-composer-region"
 import { createSessionComposerController, type SessionComposerController } from "./controller"
@@ -242,8 +243,22 @@ export function createActiveSessionRegion(input: {
     setActiveMessage: input.timeline.actions.setActiveMessage,
   })
 
-  const revertMessage: NonNullable<SessionUserActions["revert"]> = (target) =>
-    revert.to(target.messageID, target.sessionID)
+  // Undoing the newest prompt stays one click. Reverting further back can touch much more, so confirm it with a
+  // choice about files and the list of files that would change.
+  const revertMessage: NonNullable<SessionUserActions["revert"]> = (target) => {
+    if (target.latest) return revert.to(target.messageID, target.sessionID)
+    dialog.show(() => (
+      <RevertDialog
+        preview={(files, signal) =>
+          server.api.experimental.session.revert.preview(
+            { sessionID: target.sessionID, messageID: target.messageID, files, context: 3 },
+            { signal },
+          )
+        }
+        onConfirm={(files) => void revert.to(target.messageID, target.sessionID, files)}
+      />
+    ))
+  }
 
   const fork = useSessionFork()
   const forkMessage: NonNullable<SessionUserActions["fork"]> = (target) => fork(target).then(() => undefined)
