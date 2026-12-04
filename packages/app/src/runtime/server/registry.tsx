@@ -1,5 +1,4 @@
 import { createSimpleContext } from "@opencode/ui/context"
-import { sessionLinkServer } from "@opencode/util/session-link"
 import { useLanguage } from "@/runtime/i18n/language"
 import { batch, createMemo } from "solid-js"
 import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
@@ -206,24 +205,6 @@ export namespace ServerConnection {
     return conn.status.type === "ready" ? conn.status.http : undefined
   }
 
-  /** Resolve the link's normalized URL against saved connections, never adding a new endpoint. */
-  export function forSessionLink(connections: readonly Any[], target: string) {
-    let alias: Any | undefined
-
-    for (const conn of connections) {
-      const url = sessionLinkServer(http(conn)?.url ?? "")
-
-      if (!url) continue
-
-      if (url === target) return conn
-
-      // Reverse proxies may serve separate backends at different paths on the same loopback port.
-      if (!alias && sameLoopbackServer(target, url) && new URL(url).pathname === new URL(target).pathname) alias = conn
-    }
-
-    return alias
-  }
-
   // The desktop sidecar, or a loopback http connection on the same port as the app's own server. Other loopback
   // ports may belong to a WSL server, tunnel, or container with a separate filesystem.
   export const local = (conn?: Any, ownUrl?: string) => {
@@ -363,7 +344,7 @@ export const { use: useServers, provider: ServersProvider } = createSimpleContex
       label,
       /** The name a list row shows next to its item: nothing for the current server or when it is the only one. */
       tag(conn: ServerConnection.Any) {
-        return allServers().length < 2 || current(conn) ? undefined : label(conn)
+        return visibleServers().length < 2 || current(conn) ? undefined : label(conn)
       },
       /** "This computer" beside the current server's name, unless the name already says it. */
       hint(conn: ServerConnection.Any) {

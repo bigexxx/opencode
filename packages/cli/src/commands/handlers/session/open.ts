@@ -3,7 +3,7 @@ import { EOL } from "node:os"
 import { promisify } from "node:util"
 import { Effect, Option } from "effect"
 import { createSessionLink, validSessionLinkID } from "@opencode/util/session-link"
-import { Commands, Server, Standalone } from "../../commands"
+import { Commands, Standalone } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 
 export default Runtime.handler(
@@ -21,11 +21,10 @@ export default Runtime.handler(
     if (Option.getOrElse(standalone, () => false))
       return yield* Effect.fail(new Error("Desktop cannot open a private --standalone server. Use a shared server."))
 
-    const server = yield* Effect.serviceOption(Server).pipe(Effect.map(Option.flatten))
-    const link = createSessionLink({ sessionID, server: Option.getOrUndefined(server) })
+    // Desktop finds the session on its own server or another saved one, so the link names only the session.
+    const link = createSessionLink(sessionID)
 
-    if (!link)
-      return yield* Effect.fail(new Error("Expected an HTTP(S) --server URL without credentials, query, or fragment."))
+    if (!link) return yield* Effect.fail(new Error("Invalid OpenCode session ID."))
 
     yield* Effect.tryPromise({
       try: () => openDesktop(link),

@@ -165,6 +165,7 @@ export function ComposerDictation(props: { input: ReturnType<typeof createDictat
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
           if (state().type === "recording") return finish()
+
           if (state().type !== "idle") return
           props.focusDraft()
           void props.input.start()

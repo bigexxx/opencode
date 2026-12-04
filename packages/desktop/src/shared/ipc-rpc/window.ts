@@ -6,6 +6,7 @@ import { Rpc, RpcGroup } from "effect/rpc"
 export const WindowThemeReady = Rpc.make("WindowThemeReady")
 
 export const WindowRequestMicrophone = Rpc.make("WindowRequestMicrophone", { success: Schema.Boolean })
+
 export const WindowClaudeWeeklyUsage = Rpc.make("WindowClaudeWeeklyUsage", {
   success: Schema.Array(Provider.UsageWindow),
 })
@@ -19,6 +20,11 @@ export const WindowGetFullscreen = Rpc.make("WindowGetFullscreen", { success: Sc
 export const WindowSetFocus = Rpc.make("WindowSetFocus")
 
 export const WindowShow = Rpc.make("WindowShow")
+
+export const WindowOpenSettings = Rpc.make("WindowOpenSettings", {
+  payload: { url: Schema.String },
+  success: Schema.Boolean,
+})
 
 export const WindowGetZoomFactor = Rpc.make("WindowGetZoomFactor", { success: Schema.Number })
 
@@ -79,6 +85,7 @@ export const WindowRpcs = RpcGroup.make(
   WindowGetFullscreen,
   WindowSetFocus,
   WindowShow,
+  WindowOpenSettings,
   WindowGetZoomFactor,
   WindowSetZoomFactor,
   WindowGetZoomLevel,

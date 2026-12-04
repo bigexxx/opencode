@@ -222,7 +222,7 @@ export function BasicTool(props: BasicToolProps) {
 type GenericToolInput = Record<string, unknown>
 
 export function GenericTool(
-  props: Pick<BasicToolProps, "status" | "hideDetails" | "open" | "onOpenChange" | "defaultOpen"> & {
+  props: Pick<BasicToolProps, "status" | "hideDetails" | "open" | "onOpenChange" | "defaultOpen" | "action"> & {
     tool: string
     input?: GenericToolInput
     output?: string

@@ -3,10 +3,10 @@ import path from "node:path"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { isolatedEnv } from "./fixture/environment"
 
-test("takes the ID from the shell but rejects a server URL with credentials before opening Desktop", async () => {
-  const result = await cli(["--server", "https://user:fixture@backend.example"], "ses_current")
+test("rejects an ID Desktop would not open before opening Desktop", async () => {
+  const result = await cli(["ses_a/../b"])
 
-  expect(result.stderr).toContain("Expected an HTTP(S) --server URL without credentials")
+  expect(result.stderr).toContain("Invalid OpenCode session ID")
   expect(result.code).not.toBe(0)
   expect(result.stdout).not.toContain("Opening request sent")
 })

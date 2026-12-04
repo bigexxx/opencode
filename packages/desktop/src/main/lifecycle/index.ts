@@ -14,8 +14,10 @@ import { safeWebContentsOrigin } from "../windows/state"
 import { getLastFocusedWindow, getMainWindows, mainWindows } from "../windows"
 import type { Scope } from "@opencode/plugin/gui/host"
 import { marks } from "./marks"
+import { createBackgroundNotice } from "./background-notice"
 import {
   createDriver,
+  isQuitting,
   preventsQuit,
   quitsWhenAllWindowsClosed,
   restoresWindows,
@@ -36,6 +38,7 @@ export interface Interface {
    */
   readonly restart: (keep: Scope, handoff?: Handoff) => Promise<void>
   readonly createWindow: () => BrowserWindow
+  readonly openSettingsWindow: (url?: string) => BrowserWindow
   readonly restoreWindows: () => BrowserWindow[]
 }
 
@@ -94,6 +97,7 @@ const runtime = Layer.effect(
     })
 
     const createWindow = windows.create
+    const openSettingsWindow = windows.openSettings
     const restoreWindows = windows.restore
 
     const focusWindow = (win: BrowserWindow | null) => {
@@ -104,14 +108,10 @@ const runtime = Layer.effect(
       win.focus()
     }
 
-    let windowsWired = false
-
-    const activate = () => {
-      // Cold startup restores the initial windows itself. Later a URL may arrive without a Dock activation.
-      if (windowsWired && restoresWindows(driver.state()) && !getMainWindows().length) restoreWindows()
-    }
-
-    const deepLinks = yield* DeepLinks.make(focusWindow, activate)
+    // Cold startup restores the initial windows itself. Later a URL may arrive without a Dock activation.
+    const deepLinks = DeepLinks.make(focusWindow, () => {
+      if (windowsWired) activate()
+    })
 
     // A development build's jump list would start Electron without the app, so only installed builds set one.
     if (process.platform === "win32" && app.isPackaged) {
@@ -145,12 +145,9 @@ const runtime = Layer.effect(
 
       const urls = deepLinkArguments(argv)
 
-      if (urls.length) {
-        runFork(Effect.logInfo("deep link received via second-instance", { urls }))
-        deepLinks.receive(urls)
-      }
-
-      if (!urls.length) focusWindow(getLastFocusedWindow())
+      if (!urls.length) return focusWindow(getLastFocusedWindow())
+      runFork(Effect.logInfo("deep link received via second-instance", { urls }))
+      deepLinks.receive(urls)
     }
 
     const openUrl = (event: Event, url: string) => {
@@ -159,7 +156,24 @@ const runtime = Layer.effect(
       deepLinks.receive([url])
     }
 
+    const notice = createBackgroundNotice({
+      parent: () => getLastFocusedWindow() ?? undefined,
+      quit: () => app.quit(),
+      openSettings: () => {
+        const win = getLastFocusedWindow() ?? restoreWindows()[0] ?? createWindow()
+        focusWindow(win)
+        sendMenuCommand(win, "settings.open", false)
+      },
+    })
+
     const beforeQuit = (event: Event) => {
+      // Only a quit the user starts gets the notice: relaunches, update handoffs and OS signals are already stopping.
+      if (!isQuitting(driver.state()) && notice.holdsQuit()) {
+        event.preventDefault()
+
+        return
+      }
+
       if (preventsQuit(driver.state())) event.preventDefault()
       driver.dispatch({ type: "before.quit" })
     }
@@ -190,6 +204,14 @@ const runtime = Layer.effect(
     const windowAllClosed = () => {
       if (quitsWhenAllWindowsClosed(driver.state(), process.platform)) app.quit()
     }
+
+    const activate = () => {
+      if (!restoresWindows(driver.state())) return
+
+      if (getMainWindows().length === 0) restoreWindows()
+    }
+
+    let windowsWired = false
 
     app.on("second-instance", secondInstance)
     app.on("open-url", openUrl)
@@ -231,6 +253,7 @@ const runtime = Layer.effect(
       state: driver.state,
       restart: driver.restart,
       createWindow,
+      openSettingsWindow,
       restoreWindows: () => {
         // A quit that started while the layers loaded (the user closed the first window) opens no new window.
         if (!restoresWindows(driver.state())) return []

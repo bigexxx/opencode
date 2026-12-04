@@ -1,23 +1,23 @@
 export * as Voice from "./voice.js"
 
-import { Media, type AIError } from "@opencode/ai/effect"
+import { AI, ai, Media, type AIError } from "@opencode/ai/effect"
 import {
   Realtime,
-  Transcription,
-  TranscriptionClient,
   type RealtimeEngine,
   type RealtimeSession,
   type RealtimeTransport,
   type RealtimeTransportInput,
   type RealtimeTransportType,
 } from "@opencode/ai/experimental"
-import { configure } from "@opencode/ai/providers/openai"
-import { RequestExecutor } from "@opencode/ai/route"
+import { RequestExecutor } from "@opencode/ai/internal"
+import { openai } from "@opencode/ai/providers/openai"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Context, Effect, Layer, Redacted, Schema } from "effect"
+import { Context, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { Credential } from "./credential.js"
 import { requestExecutor } from "./effect/app-node-platform.js"
+import { Flag } from "./flag.js"
 import { Integration } from "./integration.js"
+import { Model } from "./model.js"
 import { ModelsDev } from "./models-dev.js"
 
 export interface ModelInfo {
@@ -64,7 +64,9 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const executor = yield* RequestExecutor.Service
     const integrations = yield* Integration.Service
+    const modelService = yield* Model.Service
     const modelsDev = yield* ModelsDev.Service
+    const flags = yield* Effect.serviceOption(Flag.Service)
 
     // Integration lists the active credential first, then newer stored credentials, then non-empty env vars.
     const findConnection = (provider: string, methods: readonly string[] = ["key"]) =>
@@ -84,28 +86,32 @@ export const layer = Layer.effect(
       return hosted && { provider: openCodeLive.provider, connection: hosted }
     })
 
-    // Each engine's models.dev voice models from the provider that would start them, newest first.
+    // Each engine's voice models from the provider that would start them, newest first. A provider with a connection
+    // offers the realtime models its config leaves on, at the URL config gives them; one without lists models.dev's,
+    // unavailable. models.dev says which voice API each model speaks.
     const offered = Effect.fnUntraced(function* () {
-      const catalog = yield* modelsDev.get()
+      const catalog = yield* modelsDev.get(Option.isSome(flags) && flags.value.current().model_speeds.enabled)
+      const realtime = yield* modelService.available(["realtime"])
       const lists = yield* Effect.forEach(Realtime.engines, (engine) =>
         source(engine).pipe(
           Effect.map((found) => {
             const provider = found?.provider ?? engine.provider
-            return (catalog.find((item) => item.info.id === provider)?.voices ?? [])
-              .filter((voice) => voice.api === engine.api)
-              .toSorted((a, b) => b.releaseDate.localeCompare(a.releaseDate))
-              .map((voice) => ({
-                engine,
-                found,
-                info: {
-                  model: voice.id,
-                  name: voice.name,
-                  engine: engine.id,
-                  provider,
-                  transports: engine.transports,
-                  available: found !== undefined,
-                },
-              }))
+            const voices = (catalog.find((item) => item.info.id === provider)?.voices ?? []).filter(
+              (voice) => voice.api === engine.api,
+            )
+            const offer = (info: { readonly model: string; readonly name: string }, model?: Model.Info) => ({
+              engine,
+              found,
+              model,
+              info: { ...info, engine: engine.id, provider, transports: engine.transports, available: !!found },
+            })
+            if (!found)
+              return voices
+                .toSorted((a, b) => b.releaseDate.localeCompare(a.releaseDate))
+                .map((voice) => offer({ model: voice.id, name: voice.name }))
+            return realtime
+              .filter((model) => model.providerID === provider && voices.some((voice) => voice.id === model.modelID))
+              .map((model) => offer({ model: model.id, name: model.name }, model))
           }),
         ),
       )
@@ -133,7 +139,7 @@ export const layer = Layer.effect(
             .resolve(found.connection)
             .pipe(Effect.mapError((error) => new UnavailableError({ service: found.provider, message: error.message })))
         : undefined
-      const access = found && credential && sessionAccess(found.provider, credential)
+      const access = found && credential && sessionAccess(found.provider, credential, offer.model)
       if (found === undefined || access === undefined)
         return yield* new UnavailableError({
           service: engine.provider,
@@ -142,7 +148,7 @@ export const layer = Layer.effect(
 
       return yield* Realtime.connect({
         engine,
-        model: input.model,
+        model: offer.model?.modelID ?? input.model,
         session: input.session,
         transport: input.transport,
         ...access,
@@ -161,6 +167,8 @@ export const layer = Layer.effect(
       if (!audio.length || audio.length > 8 * 1024 * 1024)
         return yield* new InvalidRequestError({ message: "Send a non-empty audio recording of at most 8 MiB." })
 
+      // Reads stored credentials directly: Integration lists none until the provider registers, and dictation can come
+      // first. A stored key wins over an active ChatGPT sign-in, which cannot call the transcription API.
       const connection = yield* integrations.connection.active(
         Integration.ID.make("openai"),
         (item) => item.type === "env" || item.method === "key",
@@ -174,17 +182,19 @@ export const layer = Layer.effect(
           message: "Dictation needs an OpenAI API key on this server.",
         })
 
-      const result = yield* Transcription.generate({
-        model: configure({ apiKey: Redacted.make(credential.key) }).transcription("gpt-4o-mini-transcribe"),
-        audio: Media.bytes(audio, { webm: "audio/webm", m4a: "audio/mp4", wav: "audio/wav" }[format]),
-      }).pipe(
-        Effect.provide(TranscriptionClient.layer),
-        Effect.provideService(RequestExecutor.Service, executor),
-        // An upstream diagnostic can quote credentials or request contents. Only return our own error.
-        Effect.mapError(
-          () => new UnavailableError({ service: "openai", message: "OpenAI could not transcribe the recording." }),
-        ),
-      )
+      const result = yield* ai.transcription
+        .generate({
+          model: openai({ apiKey: Redacted.make(credential.key) }).transcription("gpt-4o-mini-transcribe"),
+          audio: Media.bytes(audio, { webm: "audio/webm", m4a: "audio/mp4", wav: "audio/wav" }[format]),
+        })
+        .pipe(
+          Effect.provide(AI.layer),
+          Effect.provideService(RequestExecutor.Service, executor),
+          // An upstream diagnostic can quote credentials or request contents. Only return our own error.
+          Effect.mapError(
+            () => new UnavailableError({ service: "openai", message: "OpenAI could not transcribe the recording." }),
+          ),
+        )
       return result.text.trim()
     })
 
@@ -195,24 +205,25 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Integration.node, ModelsDev.node, requestExecutor],
+  deps: [Integration.node, Model.node, ModelsDev.node, Flag.node, requestExecutor],
 })
 
 /** OpenCode hosts GPT-Live on its OpenAI account, billed to the workspace whose credential starts a session. */
-const openCodeLive = { provider: "opencode", baseURL: "https://opencode.ai/inference/openai/v1" } as const
+const openCodeLive = { provider: "opencode" } as const
 
 /**
  * What a credential starts a session with: a provider's API key on its own API, or an OpenCode Console API key or
- * account sign-in on OpenCode's hosted GPT-Live, for the workspace the sign-in chose.
+ * account sign-in on OpenCode's hosted GPT-Live, at the model's URL, for the workspace the sign-in chose.
  */
-const sessionAccess = (provider: string, credential: Credential.Value) => {
+const sessionAccess = (provider: string, credential: Credential.Value, model: Model.Info | undefined) => {
   if (provider !== openCodeLive.provider)
     return credential.type === "key" ? { apiKey: Redacted.make(credential.key) } : undefined
-  if (credential.type === "external") return undefined
+  const baseURL = model?.settings?.baseURL
+  if (credential.type === "external" || typeof baseURL !== "string") return undefined
   const orgID = credential.metadata?.orgID
   return {
     apiKey: Redacted.make(credential.type === "oauth" ? credential.access : credential.key),
-    baseURL: openCodeLive.baseURL,
+    baseURL,
     ...(typeof orgID === "string" ? { headers: { "x-opencode-org-id": orgID } } : {}),
   }
 }

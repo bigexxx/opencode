@@ -1,10 +1,10 @@
 import type { Page } from "@playwright/test"
-import type { OpenCodeEvent, SessionMessageInfo } from "@opencode/client/promise"
+import type { OpenCodeEvent, AutomationInfo, SessionMessageInfo } from "@opencode/client/promise"
 import { Permission } from "@opencode/schema/permission"
 import { artifactKind, artifactMime } from "@opencode/util/artifact"
 import { Model } from "@opencode/schema/model"
 import { Worktree } from "@opencode/schema/worktree"
-import { Context, Effect, Layer, Option, Predicate, Schema } from "effect"
+import { Effect, Layer, Option, Predicate, Schema } from "effect"
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SERVER } from "./app"
@@ -16,7 +16,6 @@ import {
   MockPtyFeatureUnsupported,
   MockPtyNotFound,
   MockServiceUnavailable,
-  MockSessionNotFound,
   MockShellNotFound,
   MockUnauthorized,
   MockUnsupported,
@@ -157,7 +156,7 @@ export interface MockServerConfig {
   // Title of created sessions (default: the request's title, else "New session").
   createdSessionTitle?: string
   // Slash commands served by `/api/command`.
-  commands?: Resolvable<unknown[]>
+  commands?: unknown[] | ((directory: string) => unknown[])
   // Records POST /api/session/:id/command (204). Without it, commands answer 501 MockUnsupported.
   onCommand?: (input: { sessionID: string; body: unknown }) => void
   fileList?: (path: string) => unknown[] | Promise<unknown[]>
@@ -174,6 +173,8 @@ export interface MockServerConfig {
   generate?: (input: { sessionID: string; prompt: string }) => { text: string } | Promise<{ text: string }>
   onInboxChange?: (input: { sessionID: string; inboxID: string; action: "cancel" | "steer" | "queue" }) => void
   onBackground?: (input: { sessionID: string }) => void
+  // Serves `/api/experimental/automation*`; defaults to an empty list.
+  automations?: AutomationInfo[]
   // Serves the session-scoped persistent PTY routes and their connect WebSockets (`e2e/utils/persistent-pty.ts`).
   // Without it, the server has a working daemon and no terminals; `capability: false` makes the routes answer 503.
   persistentPty?: MockPersistentPtyConfig
@@ -401,7 +402,6 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
         headers: route.request().headers(),
         body: body ? Uint8Array.from(body) : undefined,
       }),
-      Context.empty(),
     )
 
     const payload = Buffer.from(await response.arrayBuffer())
@@ -722,6 +722,26 @@ function mockHandlers(
           )
         }),
       )
+      // Serves a listed skill's inline content as its SKILL.md.
+      .handleRaw("skillFile", (ctx) =>
+        Effect.sync(() => {
+          const path = `skill://${decodeURIComponent(new URL(ctx.request.url, "http://localhost").pathname.slice("/api/experimental/skill/".length)).replace("/file/", "/")}`
+
+          const skill = resolve(config.skills ?? []).find(
+            (item) => Predicate.hasProperty(item, "path") && item.path === path,
+          )
+
+          if (Predicate.hasProperty(skill, "content") && Predicate.isString(skill.content))
+            return HttpServerResponse.uint8Array(new TextEncoder().encode(skill.content))
+
+          return HttpServerResponse.jsonUnsafe(
+            // SAFETY: the server's wire body for a missing file, which the client decodes into its own error.
+            // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- see SAFETY above
+            { _tag: "FileNotFoundError", path, message: `File not found: ${path}` },
+            { status: 404 },
+          )
+        }),
+      )
       // Raw, so a hook's answer can replace the status and body.
       .handleRaw("worktreeCreate", (ctx) =>
         Effect.gen(function* () {
@@ -829,6 +849,9 @@ function mockHandlers(
           ),
         provider: () =>
           Effect.succeed({ location: location(config), data: currentProviders(resolve(config.provider)) }),
+        // No scenario signs in to a subscription, so the weekly usage indicators stay empty.
+        providerUsage: () =>
+          Effect.succeed({ location: location(config), data: { status: "unsupported", windows: [] } }),
         model: () => Effect.succeed({ location: location(config), data: currentModels(resolve(config.provider)) }),
         modelDefault: () =>
           Effect.succeed({ location: location(config), data: currentDefaultModel(resolve(config.provider)) }),
@@ -911,10 +934,14 @@ function mockHandlers(
           ),
         credentialRemove: () => noContent,
         command: (ctx) =>
-          Effect.sync(() => ({
-            location: location(config, requestDirectory(config, ctx.request)),
-            data: resolve(config.commands ?? []),
-          })),
+          Effect.sync(() => {
+            const directory = requestDirectory(config, ctx.request)
+
+            return {
+              location: location(config, directory),
+              data: Predicate.isFunction(config.commands) ? config.commands(directory) : config.commands ?? [],
+            }
+          }),
         skill: () => Effect.sync(() => ({ location: location(config), data: resolve(config.skills ?? []) })),
         plugin: () => Effect.sync(() => ({ location: location(config), data: resolve(config.plugins ?? []) })),
         mcp: (ctx) =>
@@ -954,8 +981,71 @@ function mockHandlers(
           Effect.sync(() => ({ location: location(config), data: resolve(config.websearchProviders ?? []) })),
         // No scenario signs in to an OpenCode Console workspace, so none has usage limits.
         usageLimits: () => Effect.succeed({ location: location(config), data: null }),
+        // No scenario turns on a feature flag, so every flag is off.
+        flagList: (ctx) =>
+          Effect.sync(() => ({ location: location(config, requestDirectory(config, ctx.request)), data: {} })),
         // No scenario runs background jobs (Code Mode scripts or subagent work), so none is running.
         jobList: () => Effect.succeed({ data: [] }),
+        automationList: (ctx) =>
+          Effect.sync(() => {
+            const list = config.automations ?? []
+            const filtered = ctx.query.sessionID ? list.filter((item) => item.sessionID === ctx.query.sessionID) : list
+
+            return { data: filtered }
+          }),
+        automationPause: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            const updated: AutomationInfo = { ...list[index]!, status: "paused", time: { ...list[index]!.time, updated: Date.now() } }
+            list[index] = updated
+
+            return Effect.succeed({ data: updated })
+          }),
+        automationResume: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            const updated: AutomationInfo = { ...list[index]!, status: "active", time: { ...list[index]!.time, updated: Date.now() } }
+            list[index] = updated
+
+            return Effect.succeed({ data: updated })
+          }),
+        automationRun: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+
+            const item = list[index]!
+
+            const updated: AutomationInfo = {
+              ...item,
+              runCount: item.runCount + 1,
+              lastRunAt: Date.now(),
+              lastOutcome: "fired",
+              time: { ...item.time, updated: Date.now() },
+            }
+
+            list[index] = updated
+
+            return Effect.succeed({ data: updated })
+          }),
+        automationDelete: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            list.splice(index, 1)
+
+            return noContent
+          }),
         worktreeList: () =>
           Effect.sync(() => {
             if (config.worktrees) return resolve(config.worktrees)
@@ -1241,7 +1331,9 @@ function mockHandlers(
           const found = (config.sessionSearch?.({ query, archived }) ?? []).flatMap((hit) => {
             const session = roots.find((root) => root.id === hit.id)
 
-            return session ? [{ session, matches: [{ sessionID: hit.id, type: "user", time: 0, snippet: hit.snippet }] }] : []
+            return session
+              ? [{ session, matches: [{ sessionID: hit.id, type: "user", time: 0, snippet: hit.snippet }] }]
+              : []
           })
 
           const titled = roots
@@ -1299,7 +1391,7 @@ function mockHandlers(
 
             return session
               ? Effect.succeed({ data: currentSession(session, config.directory) })
-              : Effect.fail(new MockSessionNotFound({ sessionID: ctx.params.sessionID, message: "Session not found" }))
+              : Effect.fail(new MockNotFound({ message: "Session not found" }))
           }),
         sessionRemove: () => noContent,
         sessionShell: () => noContent,
@@ -1447,10 +1539,20 @@ function mockHandlers(
             if (update.title !== undefined) session.title = update.title
 
             if (update.archived !== undefined) {
-              session.time = {
-                ...currentSession(session, config.directory).time,
-                archived: update.archived ? Date.now() : undefined,
-              }
+              const archived = update.archived ? Date.now() : undefined
+
+              session.time = { ...currentSession(session, config.directory).time, archived }
+              // Like the server, so sessions the client already loaded change section too.
+              state.emit([
+                {
+                  id: `evt_${update.archived ? "archived" : "unarchived"}_${session.id}_${archived ?? Date.now()}`,
+                  created: archived ?? Date.now(),
+                  type: update.archived ? "session.archived" : "session.unarchived",
+                  durable: { aggregateID: session.id, seq: 1, version: 1 },
+                  location: { directory: requestDirectory(config, ctx.request) },
+                  data: { sessionID: session.id },
+                },
+              ])
             }
           }).pipe(Effect.andThen(noContent)),
         sessionCommand: (ctx) => {
@@ -1462,8 +1564,11 @@ function mockHandlers(
             Effect.andThen(noContent),
           )
         },
-        // Like the server for an idle session: nothing was running to interrupt.
-        sessionInterrupt: () => Effect.succeed({ interrupted: false }),
+        // Like the server: an idle session has nothing running to interrupt.
+        sessionInterrupt: (ctx) =>
+          Effect.succeed({
+            interrupted: resolve(config.sessionStatus ?? {})[ctx.params.sessionID]?.type === "running",
+          }),
         // The mock runs no agent loop, so every session is already idle.
         sessionWait: () => noContent,
         sessionRevertStage: (ctx) => {

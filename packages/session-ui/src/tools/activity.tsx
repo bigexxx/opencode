@@ -6,7 +6,7 @@ import {
   currentToolFailed,
   currentToolInput,
   currentToolMetadata,
-  executeToolCalls,
+  executeActiveCall,
 } from "../message/current-tool-state"
 import { toolName, toolStopped } from "../timeline/facts"
 
@@ -90,14 +90,6 @@ export function describeActivity(name: string, input: Input | undefined, i18n: U
   }
 }
 
-export function activeCall<T extends { status: string }>(calls: readonly T[]) {
-  return (
-    calls.findLast((call) => call.status === "running") ??
-    calls.findLast((call) => call.status === "error") ??
-    calls.at(-1)
-  )
-}
-
 export function ToolActivityStatus(props: { status?: string }) {
   const i18n = useI18n()
 
@@ -142,7 +134,7 @@ export function ToolGroupPreview(props: {
 
     if (tool?.type !== "tool") return
     const meta = currentToolMetadata(tool)
-    const call = tool.name === "execute" ? activeCall(executeToolCalls(meta)) : undefined
+    const call = tool.name === "execute" ? executeActiveCall(meta) : undefined
     const activity = describeActivity(call?.tool ?? tool.name, call?.input ?? currentToolInput(tool), i18n)
 
     const status = toolStopped(tool)

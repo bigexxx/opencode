@@ -19,6 +19,7 @@ use resize::{PaneResize, Rules};
 pub struct Frame {
     body: View,
     pub(crate) rail: Custom<rail::Rail>,
+    pub(crate) rail_tooltip: Custom<rail::Tooltip>,
     rail_handle: Custom<resize::Handle>,
     pub(crate) strip: Custom<strip::Strip>,
     main: View,
@@ -41,6 +42,7 @@ impl Frame {
         let routes = View::new(app).column().grow(1.0).min_height(0).child(&strip).child(&main);
         let column = View::new(app).column().grow(1.0).min_width(0).min_height(0).child(&routes);
         let rail = rail::new(app, tui.clone());
+        let rail_tooltip = rail::tooltip(app, tui.clone());
         let tabs_resize = PaneResize::new(tabs_rules());
         let pane_resize = PaneResize::new(pane_rules());
         let rail_handle = resize::handle(app, tui, tabs_resize.clone(), false);
@@ -51,7 +53,8 @@ impl Frame {
             .min_height(0)
             .child(&rail)
             .child(&column)
-            .child(&rail_handle);
+            .child(&rail_handle)
+            .child(&rail_tooltip);
         let strip_hover = strip.clone();
         strip.on_hover(move |cx, hovered| {
             if !hovered {
@@ -59,14 +62,16 @@ impl Frame {
             }
         });
         let rail_hover = rail.clone();
+        let tooltip_hover = rail_tooltip.clone();
         rail.on_hover(move |cx, hovered| {
             if !hovered {
-                rail::leave(cx.app(), &rail_hover);
+                rail::leave(cx.app(), &rail_hover, &tooltip_hover);
             }
         });
         Self {
             body,
             rail,
+            rail_tooltip,
             rail_handle,
             strip,
             main,
@@ -155,10 +160,10 @@ pub fn mount_app(tui: &Tui, remount: bool) {
         old.detach();
     }
     let holder = View::new(&tui.app).column().shrink(0.0);
-    let slot = crate::plugins::host::slot(tui, &holder, slot::APP, &SlotInput::default(), |_| {});
+    let slot = crate::plugins::host::slot(tui, &holder, slot::APP, &SlotInput::default());
     tui.frame.column.add(&holder);
     *tui.frame.app.borrow_mut() = Some((holder, Rc::new(slot)));
-    sync_app(tui, &opencode_store::Changes::everything());
+    sync_app(tui, &opencode_store::Changes::everything(&tui.data));
 }
 
 /// Restyles the `app` slot's claims in place, or mounts the slot again when one cannot.
@@ -212,11 +217,11 @@ fn save_layout(resize: &Rc<PaneResize>, tui: &Tui, key: &'static str, width: u16
 
 /// `tabsAvailable`: tabs are on, one is open, and the route is not a plugin's.
 fn available(tui: &Tui) -> bool {
-    Tabs::enabled(tui) && !tui.tabs.tabs(tui).is_empty() && !matches!(tui.route(), Route::Plugin { .. })
+    Tabs::enabled(tui) && !tui.tabs.tabs(tui).is_empty() && !matches!(&*tui.route(), Route::Plugin { .. })
 }
 
 pub(crate) fn fullscreen_panel(tui: &Tui) -> bool {
-    matches!(tui.route(), Route::Session { id } if tui.panels.current().is_some_and(|panel| panel.session == id.0))
+    matches!(&*tui.route(), Route::Session { id } if tui.panels.current().is_some_and(|panel| panel.session == id.0))
         && tui.panels.presentation() == Presentation::Fullscreen
 }
 
@@ -238,7 +243,7 @@ pub fn refresh(tui: &Tui) {
     // The split is measured even while a full-screen panel hides the tabs.
     tui.panels.set_width(width - if available(tui) && vertical { i64::from(rail_width) } else { 0 });
     if let Some(panel) = tui.panels.current()
-        && !matches!(tui.route(), Route::Session { id } if id.0 == panel.session)
+        && !matches!(&*tui.route(), Route::Session { id } if id.0 == panel.session)
     {
         tui.panels.close(tui);
         return;
@@ -256,14 +261,16 @@ pub fn refresh(tui: &Tui) {
         strip::forget(&frame.strip);
     }
     if !visible || !vertical {
-        rail::forget(&frame.rail);
+        rail::forget(&tui.app, &frame.rail, &frame.rail_tooltip);
+    } else {
+        rail::sync_tooltip(tui);
     }
     tui.app.request_redraw();
 }
 
 /// Brings the tabs' unread markers up to the store after a flush.
-pub(crate) fn observe_markers(tui: &Tui) {
-    strip::observe(&tui.frame.strip, tui);
+pub(crate) fn observe_markers(tui: &Tui, changes: &Changes) {
+    strip::observe(&tui.frame.strip, tui, changes);
     rail::observe(&tui.frame.rail, tui);
 }
 
