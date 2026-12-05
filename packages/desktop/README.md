@@ -27,6 +27,9 @@ Both read the same environment as every other release package:
 | `OPENCODE_VERSION` | Version stamped into the app and its packages.                                                                  |
 | `OPENCODE_TARGET`  | `darwin-arm64`, `darwin-x64`, `windows-arm64`, `windows-x64`, `linux-x64`, `linux-arm64`. Defaults to the host. |
 
+Set `OPENCODE_DESKTOP_NO_UPDATER=1` for `bun run pack` to leave `app-update.yml` out of the macOS `.app` and the unpacked
+Windows app. The packaged app then never checks for updates and shows updates as unavailable.
+
 The CLI is placed outside `app.asar` in the application's resources directory, and packaging fails if it is missing.
 `bun run build` uses `packages/cli/dist` when that holds the target's CLI. Otherwise `dev` (and `local`, unset or unrecognized)
 downloads the published dev CLI, `beta` downloads the beta CLI, and `prod`/`latest` fail.
