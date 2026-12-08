@@ -1,6 +1,7 @@
 import { createServer } from "node:http"
 import electron from "electron"
 import { createCdp } from "./cdp"
+import { createDeviceEmulation } from "./mobile-emulation"
 import { remoteControl } from "./remote-control"
 import { Browser } from "@opencode/plugin-browser/rpc"
 import { Schema } from "effect"
@@ -11,6 +12,7 @@ const frame = createServer((_request, response) => {
     <input id="slider" type="range" min="0" max="100" value="0" style="position:fixed;left:10%;top:85%;width:80%;height:10%;margin:0">
     <script>slider.addEventListener("pointerup",()=>parent.postMessage({slider:Number(slider.value)},"*"));
     entry.addEventListener("input",()=>parent.postMessage(entry.value,"*"));
+    entry.addEventListener("click",()=>parent.postMessage("clicked","*"));
     entry.addEventListener("keydown",e=>{if(e.key==="Enter")parent.postMessage("submitted","*")})</script>`)
 })
 
@@ -39,6 +41,8 @@ async function main() {
 
   const cdp = createCdp(win.webContents)
 
+  const device = createDeviceEmulation(cdp, new Map())
+
   let stopped = 0
 
   let generation = 1
@@ -49,6 +53,7 @@ async function main() {
     url: () => win.webContents.getURL(),
     stopAgent: () => stopped++,
     userInput: () => undefined,
+    pointer: (action) => device.mouse(action),
   })
 
   const signal = new AbortController().signal
@@ -77,8 +82,14 @@ async function main() {
     const beforeNavigation = Schema.decodeUnknownSync(Browser.RemoteFrame)((await remote.run({ type: "frame", token }, signal)).value)
     generation++
     const changed = await remote.run({ type: "input", token, frame: beforeNavigation.frame, input: { type: "tap", x: 0.5, y: 0.5 } }, signal).then(() => false, () => true)
+    // Under a phone preset Chromium converts mouse events to touches and never acknowledges them to CDP.
+    await device.apply({ viewport: { mode: "fixed", width: 402, height: 874, preset: "iphone-18-pro" }, scale: 1 })
+    const phoneFrame = Schema.decodeUnknownSync(Browser.RemoteFrame)((await remote.run({ type: "frame", token }, signal)).value)
+    const phoneClick = win.webContents.executeJavaScript("new Promise(resolve=>addEventListener('message',e=>{if(e.data==='clicked')resolve(true)}))")
+    const phoneTap = remote.run({ type: "input", token, frame: phoneFrame.frame, input: { type: "tap", x: 0.5, y: 0.3 } }, signal).then(() => phoneClick)
+    const phone = await Promise.race([phoneTap, new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 10_000))])
     await remote.run({ type: "stop", token }, signal)
-    console.log(JSON.stringify({ stopped, image: capture.image.length > 0, value, submitted, dragged, stale, changed, released: !remote.held(), visible: win.isVisible() }))
+    console.log(JSON.stringify({ stopped, image: capture.image.length > 0, value, submitted, dragged, stale, changed, phone, released: !remote.held(), visible: win.isVisible() }))
   } finally {
     cdp.dispose()
     win.destroy()

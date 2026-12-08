@@ -10,6 +10,11 @@ export function remoteControl(options: {
   stopAgent: () => void
   userInput: () => void
   url: () => string
+  /**
+   * Runs mouse dispatch. Under a phone or tablet preset, Chromium turns synthetic mouse events into touches and never
+   * acknowledges them to CDP, so the page's device emulation must lift that conversion for the dispatch.
+   */
+  pointer: <T>(action: () => Promise<T>) => Promise<T>
 }) {
   let state: RemoteState = { status: "idle" }
   const held = () => remoteHeld(state, Date.now())
@@ -92,40 +97,43 @@ export function remoteControl(options: {
         if (input.points.some((point, index) => point.elapsed < (input.points[index - 1]?.elapsed ?? 0)))
           throw new Error("Drag points must be in time order.")
 
-        await options.cdp.send("Input.dispatchMouseEvent", {
-          type: "mousePressed", x: first.x * current.width, y: first.y * current.height, button: "left", buttons: 1, clickCount: 1,
-        })
+        await options.pointer(async () => {
+          await options.cdp.send("Input.dispatchMouseEvent", {
+            type: "mousePressed", x: first.x * current.width, y: first.y * current.height, button: "left", buttons: 1, clickCount: 1,
+          })
 
-        try {
-          const started = performance.now()
+          try {
+            const started = performance.now()
 
-          for (const point of input.points.slice(1)) {
-            const delay = point.elapsed - first.elapsed - (performance.now() - started)
+            for (const point of input.points.slice(1)) {
+              const delay = point.elapsed - first.elapsed - (performance.now() - started)
 
-            if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
+              if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
 
-            abortError(signal)
+              abortError(signal)
 
-            if (!held() || generation !== options.generation()) throw new Error("The page changed during the drag.")
+              if (!held() || generation !== options.generation()) throw new Error("The page changed during the drag.")
 
+              await options.cdp.send("Input.dispatchMouseEvent", {
+                type: "mouseMoved", x: point.x * current.width, y: point.y * current.height, button: "left", buttons: 1,
+              })
+            }
+          } finally {
             await options.cdp.send("Input.dispatchMouseEvent", {
-              type: "mouseMoved", x: point.x * current.width, y: point.y * current.height, button: "left", buttons: 1,
+              type: "mouseReleased", x: last.x * current.width, y: last.y * current.height, button: "left", buttons: 0, clickCount: 1,
             })
           }
-        } finally {
-          await options.cdp.send("Input.dispatchMouseEvent", {
-            type: "mouseReleased", x: last.x * current.width, y: last.y * current.height, button: "left", buttons: 0, clickCount: 1,
-          })
-        }
+        })
       } else {
         const point = { x: input.x * current.width, y: input.y * current.height }
 
-        if (input.type === "scroll") {
-          await options.cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: 0, deltaY: input.deltaY })
-        } else {
-          await options.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
-          await options.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
-        }
+        await options.pointer(async () => {
+          if (input.type === "scroll")
+            return options.cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: 0, deltaY: input.deltaY })
+
+          await options.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", buttons: 1, clickCount: 1 })
+          await options.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", buttons: 0, clickCount: 1 })
+        })
       }
 
       return { value: {}, files: [] }

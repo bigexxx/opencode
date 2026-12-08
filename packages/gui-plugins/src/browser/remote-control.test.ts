@@ -26,6 +26,7 @@ test("human input reaches an embedded frame without opening a window, and stale 
     dragged: true,
     stale: true,
     changed: true,
+    phone: true,
     released: true,
     visible: false,
   })

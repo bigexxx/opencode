@@ -620,6 +620,8 @@ export function createBrowserPage(
     generation: () => documentGeneration(documentState),
     url: () => contents.getURL(),
     userInput: () => recordPageInput(activity, "user"),
+    // Serialized with viewport writes, which switch the same touch conversion.
+    pointer: (action) => metrics.exclusive(() => device.mouse(action)),
     stopAgent: () => {
       runs.forEach((run, runID) => {
         if (run.origin === "agent") dispatchDialog({ type: "run.cancelled", runID })
