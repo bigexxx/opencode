@@ -63,19 +63,22 @@ if (!app && os === "win") {
 }
 
 // electron-builder writes resources/app-update.yml only for dmg, zip and nsis targets, not for --dir builds.
-// electron-updater reads its feed from that file, so write the one those targets would.
+// electron-updater reads its feed from that file, so write the one those targets would: every publish option, as JSON
+// scalars are valid YAML.
 async function writeUpdateConfig(resources: string) {
   // Without this file the app's updater stays off: it never checks, and the menu and settings show updates as unavailable.
   if (process.env.OPENCODE_DESKTOP_NO_UPDATER === "1") return
-  const publish = getConfig().publish
   const name: string = (await Bun.file("package.json").json()).name
+
+  const config = {
+    ...getConfig().publish,
+    updaterCacheDirName: `${name.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater`,
+  }
+
   await Bun.write(
     path.join(resources, "app-update.yml"),
-    [
-      `provider: ${publish.provider}`,
-      `url: ${publish.url}`,
-      `channel: ${publish.channel}`,
-      `updaterCacheDirName: '${name.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater'`,
-    ].join("\n") + "\n",
+    Object.entries(config)
+      .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
+      .join("\n") + "\n",
   )
 }

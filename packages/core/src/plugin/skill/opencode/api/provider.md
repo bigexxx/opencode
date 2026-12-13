@@ -1,5 +1,11 @@
 # provider
 
+## GET /api/provider/{providerID}/usage
+
+Retrieve account-wide subscription allowances and reset times.
+
+Returns: `{ location: Location.PublicRef; data: Provider.Usage }`
+
 ## GET /api/provider
 
 Retrieve active AI providers so clients can show provider availability and configuration.
@@ -15,4 +21,6 @@ Returns: `{ location: Location.PublicRef; data: Provider.Info }`
 ## Types
 
 - `Location.PublicRef`: `{ directory: string }`
-- `Provider.Info`: `{ id, canonical, integrationID, name, activation, package, compatibility, settings, headers, body }`
+- `Provider.Info`: `{ id, canonical, integrationID, name, activation, package, compatibility, settings, headers, body, experimental }`
+- `Provider.Usage`: `{ status: "available" | "unavailable" | "unsupported"; windows: Provider.UsageWindow[] }`
+- `Provider.UsageWindow`: `{ name: string; remainingPercent: number; resetsAt: number }`

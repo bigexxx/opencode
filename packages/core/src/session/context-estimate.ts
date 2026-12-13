@@ -1,7 +1,8 @@
-import type { ContentPart, LLMRequest, ToolEntry } from "@opencode/ai/effect"
+import type { LLMRequest } from "@opencode/ai/effect"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { Option, Predicate, Schema } from "effect"
 import { Token } from "../util/token.js"
+import { estimatePart, estimateTool } from "./compaction.js"
 
 type Category = SessionMessage.ContextEstimate[number]["category"]
 const Sources = Schema.Struct({
@@ -90,34 +91,4 @@ export function contextEstimate(
   return Array.from(groups).flatMap(([category, rows]) =>
     Array.from(rows, ([name, tokens]) => (name ? { category, name, tokens } : { category, tokens })),
   )
-}
-
-export const estimateTool = (tool: ToolEntry): number => {
-  if (tool.type === "tool") return Token.estimate(tool.name + tool.description + JSON.stringify(tool.inputSchema))
-  return (
-    Token.estimate(tool.name + (tool.description ?? "")) +
-    tool.tools.reduce((sum, entry) => sum + estimateTool(entry), 0)
-  )
-}
-
-export const estimatePart = (part: ContentPart): number => {
-  if (part.type === "compaction") return Token.estimate(part.text ?? "")
-  if (part.type === "effort") return 0
-  if (part.type === "text" || part.type === "reasoning") return Token.estimate(part.text)
-  if (part.type === "media") return estimateMedia(part.media.mediaType)
-  if (part.type === "tool-call") return Token.estimate(part.name + (JSON.stringify(part.input) ?? ""))
-  if (part.result.type === "content")
-    return part.result.value.reduce(
-      (sum, content) => sum + (content.type === "text" ? Token.estimate(content.text) : estimateMedia(content.mime)),
-      0,
-    )
-  const value = part.result.value
-  return Token.estimate(typeof value === "string" ? value : (JSON.stringify(value) ?? ""))
-}
-
-const estimateMedia = (mime: string) => {
-  const type = mime.toLowerCase()
-  if (type.startsWith("image/")) return 1_500
-  if (type === "application/pdf") return 2_000
-  return 0
 }
