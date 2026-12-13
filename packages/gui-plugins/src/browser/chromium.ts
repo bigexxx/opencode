@@ -622,6 +622,7 @@ export function createBrowserPage(
     userInput: () => recordPageInput(activity, "user"),
     // Serialized with viewport writes, which switch the same touch conversion.
     pointer: (action) => metrics.exclusive(() => device.mouse(action)),
+    capture: (signal, redraw) => metrics.exclusive(() => withFrames(view.getVisible() && win.isVisible() && !win.isMinimized(), signal, redraw)),
     stopAgent: () => {
       runs.forEach((run, runID) => {
         if (run.origin === "agent") dispatchDialog({ type: "run.cancelled", runID })
@@ -1516,8 +1517,12 @@ export function createBrowserPage(
     /** Paired interactive clients only; never dispatched through the agent execution path. */
     remote: async (command: Browser.RemoteCommand, signal: AbortSignal) => {
       await ready
+      // The person on Relay does not see this window either: keep the page running as for the agent.
+      using active = new DisposableStack()
 
-      return remote.run(command, signal)
+      active.use(rendering.hold())
+
+      return await remote.run(command, signal)
     },
     /** The user's answer to what the tab waits for; only the window calls it. */
     answer: prompts.answer,

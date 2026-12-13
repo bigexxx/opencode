@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
 import electron from "electron"
+import { captureCoordinator } from "./capture"
 import { createCdp } from "./cdp"
 import { createDeviceEmulation } from "./mobile-emulation"
 import { remoteControl } from "./remote-control"
@@ -54,6 +55,7 @@ async function main() {
     stopAgent: () => stopped++,
     userInput: () => undefined,
     pointer: (action) => device.mouse(action),
+    capture: (signal, redraw) => redraw(signal),
   })
 
   const signal = new AbortController().signal
@@ -88,8 +90,37 @@ async function main() {
     const phoneClick = win.webContents.executeJavaScript("new Promise(resolve=>addEventListener('message',e=>{if(e.data==='clicked')resolve(true)}))")
     const phoneTap = remote.run({ type: "input", token, frame: phoneFrame.frame, input: { type: "tap", x: 0.5, y: 0.3 } }, signal).then(() => phoneClick)
     const phone = await Promise.race([phoneTap, new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 10_000))])
+    // While the window draws nothing, as when the display sleeps, a plain screenshot of a tab never answers, and Relay
+    // sends no tap until the frame lands.
+    const bare = new electron.BrowserWindow({ show: false, width: 800, height: 600 })
+    const unseen = new electron.WebContentsView()
+    bare.contentView.addChildView(unseen)
+    unseen.setBounds({ x: 0, y: 0, width: 800, height: 600 })
+    const unseenFrames = captureCoordinator(() => unseen.webContents.beginFrameSubscription(true, () => {}), () => unseen.webContents.endFrameSubscription())
+
+    const unseenRemote = remoteControl({
+      cdp: createCdp(unseen.webContents),
+      generation: () => 1,
+      url: () => unseen.webContents.getURL(),
+      stopAgent: () => undefined,
+      userInput: () => undefined,
+      pointer: (action) => action(),
+      capture: (signal, redraw) => unseenFrames(unseen.getVisible() && bare.isVisible(), signal, redraw),
+    })
+
+    await unseen.webContents.loadURL("data:text/html,<body style='height:100vh;margin:0' onclick='document.title=1'>")
+    await unseenRemote.run({ type: "start", token }, signal)
+    await unseenRemote.run({ type: "frame", token }, signal)
+    unseen.setVisible(false)
+    await unseen.webContents.executeJavaScript("document.hidden||new Promise(resolve=>document.addEventListener('visibilitychange',resolve,{once:true}))")
+
+    const unseenTap = unseenRemote.run({ type: "frame", token }, signal)
+      .then((result) => unseenRemote.run({ type: "input", token, frame: Schema.decodeUnknownSync(Browser.RemoteFrame)(result.value).frame, input: { type: "tap", x: 0.5, y: 0.5 } }, signal))
+      .then(() => unseen.webContents.executeJavaScript("document.title==='1'"))
+
+    const hidden = await Promise.race([unseenTap, new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 10_000))])
     await remote.run({ type: "stop", token }, signal)
-    console.log(JSON.stringify({ stopped, image: capture.image.length > 0, value, submitted, dragged, stale, changed, phone, released: !remote.held(), visible: win.isVisible() }))
+    console.log(JSON.stringify({ stopped, image: capture.image.length > 0, value, submitted, dragged, stale, changed, phone, hidden, released: !remote.held(), visible: win.isVisible() }))
   } finally {
     cdp.dispose()
     win.destroy()

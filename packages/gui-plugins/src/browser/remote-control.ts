@@ -15,6 +15,12 @@ export function remoteControl(options: {
    * acknowledges them to CDP, so the page's device emulation must lift that conversion for the dispatch.
    */
   pointer: <T>(action: () => Promise<T>) => Promise<T>
+  /**
+   * Runs a capture so it gets a fresh frame even while the window draws nothing (the display asleep, the screen
+   * locked), and rejects at the capture deadline instead of waiting forever. Relay sends no input until the capture
+   * answers.
+   */
+  capture: <T>(signal: AbortSignal, redraw: (stop: AbortSignal) => Promise<T>) => Promise<T>
 }) {
   let state: RemoteState = { status: "idle" }
   const held = () => remoteHeld(state, Date.now())
@@ -48,9 +54,9 @@ export function remoteControl(options: {
       abortError(signal)
 
       if (command.type === "frame") {
-        const capture = await options.cdp.send("Page.captureScreenshot", {
+        const capture = await options.capture(signal, () => options.cdp.send("Page.captureScreenshot", {
           format: "jpeg", quality: 65, captureBeyondViewport: false,
-        })
+        }))
 
         abortError(signal)
 
