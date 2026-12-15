@@ -8,7 +8,7 @@ import type { Log, Storage } from "@opencode/plugin/gui/main"
 import type { PagePermissions } from "../page-prompts"
 import { guardSession } from "../session-guard"
 import { extensionAccess, extensionCompatibility } from "./compatibility"
-import { browserUserAgent, parseCookieFile, PROBE_COOKIE, type CookieRead } from "./cookie"
+import { parseCookieFile, PROBE_COOKIE, type CookieRead } from "./cookie"
 import { sweepSnapshots, type SnapshotScratch } from "./database"
 import { writeCookies } from "./import"
 import { createExtensionApis } from "./extension-api"
@@ -80,9 +80,10 @@ export async function createBrowserProfile(input: {
   /** The plugin instance's file verifier, for previews and extension stylesheets. */
   verifier: HandlePath
 }) {
+  // Keep Electron's native user agent: SharedWorker does not inherit session overrides.
   const session = electron.session.fromPartition(PARTITION)
   const previews = createPreviews(session, input.signal, input.verifier)
-  session.setUserAgent(browserUserAgent(session.getUserAgent()))
+
   // Each tab's download handler by its web contents ID; the pane fills it. Guarded before any extension loads or pane
   // exists, so no page of the profile ever has Electron's default handlers, which grant every permission.
   const downloads = new Map<number, (item: Electron.DownloadItem) => void>()
@@ -659,8 +660,6 @@ export async function createBrowserProfile(input: {
      * waits for it (`signedIn`). `unlink` ends the mirror, and its copy when that is still under way.
      */
     link(other: Session) {
-      other.setUserAgent(session.getUserAgent())
-
       return signIns.link(other)
     },
     dispose() {
