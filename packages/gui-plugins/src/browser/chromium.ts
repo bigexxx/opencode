@@ -1164,7 +1164,7 @@ export function createBrowserPage(
   })
   cdp.on("Target.attachedToTarget", ({ sessionId, targetInfo }, parentSessionID) => {
     // Paused at start by the auto-attach above; it must run, as it did before the tab guarded its children.
-    if (targetInfo.type === "worker") return void releaseWorker(cdp, sessionId)
+    if (targetInfo.type === "worker") return void releaseWorker(cdp, sessionId, parentSessionID)
 
     if (targetInfo.type !== "iframe") return
 

@@ -19,10 +19,11 @@ export function attachChildren(cdp: Cdp, sessionID?: string) {
 }
 
 /** A worker opens no file chooser and asks for no device: let it run and leave its session. */
-export function releaseWorker(cdp: Cdp, sessionID: string) {
+export function releaseWorker(cdp: Cdp, sessionID: string, parentSessionID: string | undefined) {
   return cdp
     .send("Runtime.runIfWaitingForDebugger", {}, sessionID)
-    .then(() => cdp.send("Target.detachFromTarget", { sessionId: sessionID }))
+    // The target that attached the worker owns its session, including out-of-process frames.
+    .then(() => cdp.send("Target.detachFromTarget", { sessionId: sessionID }, parentSessionID))
     .then(
       () => undefined,
       () => undefined,

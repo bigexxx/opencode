@@ -15,8 +15,14 @@ const scripts = [
 const page = `<!doctype html><title>workers</title><script>
 const seen = []
 const report = (name) => { seen.push(name); document.title = seen.sort().join(",") }
+onmessage = event => report(event.data)
 new Worker("/worker.js").onmessage = (event) => report(event.data)
 new Worker("/outer.js").onmessage = (event) => report(event.data)
+</script><iframe src="http://localhost:PORT/frame"></iframe>`
+
+const frame = `<!doctype html><script>
+const worker = new Worker("/worker.js")
+worker.onmessage = event => parent.postMessage("frame-" + event.data, "*")
 </script>`
 
 const server = createServer((request, response) => {
@@ -25,7 +31,7 @@ const server = createServer((request, response) => {
     "content-type": script ? "text/javascript" : "text/html",
     "x-content-type-options": "nosniff",
   })
-  response.end(script ?? page)
+  response.end(script ?? (request.url === "/frame" ? frame : page.replace("PORT", String(request.socket.localPort))))
 })
 
 void electron.app.whenReady().then(async () => {
@@ -37,18 +43,31 @@ void electron.app.whenReady().then(async () => {
   const contents = view.webContents
   const cdp = createCdp(contents)
 
-  cdp.on("Target.attachedToTarget", ({ sessionId, targetInfo }) => {
-    if (targetInfo.type === "worker") void releaseWorker(cdp, sessionId)
+  let frameWorker: string | undefined
+  let released = false
+
+  cdp.on("Target.detachedFromTarget", ({ sessionId }) => {
+    if (sessionId === frameWorker) released = true
+  })
+  cdp.on("Target.attachedToTarget", ({ sessionId, targetInfo }, parent) => {
+    if (targetInfo.type === "iframe")
+      void attachChildren(cdp, sessionId).then(() => cdp.send("Runtime.runIfWaitingForDebugger", {}, sessionId))
+
+    if (targetInfo.type !== "worker") return
+
+    if (parent) frameWorker = sessionId
+
+    void releaseWorker(cdp, sessionId, parent)
   })
   await attachChildren(cdp)
   await contents.loadURL(`http://127.0.0.1:${address instanceof Object ? address.port : 0}/`)
 
   const deadline = Date.now() + 10_000
 
-  while (contents.getTitle() !== "nested,worker" && Date.now() < deadline)
+  while ((contents.getTitle() !== "frame-worker,nested,worker" || !released) && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 50))
 
-  console.log(JSON.stringify({ started: contents.getTitle() }))
+  console.log(JSON.stringify({ started: contents.getTitle(), released }))
   server.close()
   electron.app.exit(0)
 })
