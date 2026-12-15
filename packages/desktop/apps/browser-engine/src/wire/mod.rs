@@ -213,7 +213,7 @@ pub enum HostMsg {
         fps: u32,
     },
     Resize { tab_id: u64, width_pt: f32, height_pt: f32, scale: f32 },
-    Emulate { tab_id: u64, device: Option<device::Device>, scale: f32 },
+    Emulate { tab_id: u64, device: Option<device::Device>, scale: f32, #[serde(default)] user_agent: Option<String> },
     MouseMove { tab_id: u64, x: f32, y: f32, mods: u8, leave: bool },
     MouseButton { tab_id: u64, x: f32, y: f32, button: PointerBtn, up: bool, clicks: u32, mods: u8 },
     Wheel { tab_id: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u8 },
@@ -472,6 +472,8 @@ pub enum EngineMsg {
         agent_tools: bool,
         #[serde(default)]
         preview: bool,
+        #[serde(default)]
+        tab_user_agent: bool,
         /// The engine tracks one-time vs persistent permissions and supports
         /// `HostMsg::SyncSitePermissions`, `HostMsg::ResetPermission`, and `AnswerPermission.{dismiss,persist}`.
         #[serde(default)]

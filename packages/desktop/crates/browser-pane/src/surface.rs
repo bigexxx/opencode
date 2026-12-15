@@ -315,12 +315,25 @@ fn wire_osr_pointer_and_keys_inner<S: 'static>(
 }
 
 impl BrowserHost {
+    pub fn set_user_agent(&mut self, tab_id: u64, value: Option<&str>) -> Result<(), &'static str> {
+        if !matches!(self.caps, crate::machine::EngineCaps::Known { tab_user_agent: true, .. }) {
+            return Err("Per-tab User-Agent requires the Relay browser engine.");
+        }
+        let tab = self.tabs.iter_mut().find(|t| t.id == tab_id).ok_or("Tab unavailable.")?;
+        tab.user_agent = value.map(Box::from);
+        let device = tab.device.clone();
+        let scale = tab.emulation_info().0 as f32;
+        self.send(HostMsg::Emulate { tab_id, device, scale, user_agent: value.map(Box::from) });
+        Ok(())
+    }
+
     pub fn set_device(&mut self, tab_id: u64, device: Option<crate::device::Device>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else { return };
         if tab.device == device { return; }
         tab.device = device.clone();
         let scale = device.as_ref().map_or(1.0, |d| d.fit([tab.viewport_pt.0, tab.viewport_pt.1]));
-        self.send(HostMsg::Emulate { tab_id, device, scale });
+        let user_agent = tab.user_agent.clone();
+        self.send(HostMsg::Emulate { tab_id, device, scale, user_agent });
     }
 
     fn apply_tab_viewport(
@@ -522,7 +535,8 @@ impl BrowserHost {
                         // CEF receives ordinary surface-local input; the CDP metrics scale
                         // maps the composited page to that surface's window points.
                         let scale = device.fit([width_pt, height_pt]);
-                        host.send(HostMsg::Emulate { tab_id, device: Some(device), scale });
+                        let user_agent = host.tab(tab_id).and_then(|t| t.user_agent.clone());
+                        host.send(HostMsg::Emulate { tab_id, device: Some(device), scale, user_agent });
                     }
                 }
                 tx.live_only();

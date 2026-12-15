@@ -305,7 +305,7 @@ pub(crate) fn latest() -> Result<Release, Fault> {
         Envelope::Legacy { release, version: raw_version } => {
             let version = Version::parse(raw_version).ok_or(Fault::NotPublished)?;
             if !version.accepted() {
-                if version.revision > ENGINE_REVISION
+                if version.revision > crate::installer::BASE_REVISION
                     && let Some(compatible) = find_compatible_in_history(&index, source, &trust)
                 {
                     return Ok(compatible);
@@ -429,7 +429,7 @@ fn find_compatible_in_history(index: &Value, source: &str, trust: &Trust) -> Opt
         let release = &hist["release"];
         let Some(raw_version) = release["version"].as_str() else { continue };
         let Some(version) = Version::parse(raw_version) else { continue };
-        if version.revision < ENGINE_REVISION {
+        if version.revision < crate::installer::BASE_REVISION {
             break;
         }
         if !version.accepted() || is_revoked_version(&revoked, raw_version, version) {

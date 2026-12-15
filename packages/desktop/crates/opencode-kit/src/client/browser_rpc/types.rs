@@ -257,6 +257,40 @@ pub struct TargetMeta {
     pub key: String,
 }
 
+/// Only sent by the paired-client RPC. Not part of agent-facing browser actions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RemoteCommand {
+    pub token: String,
+    #[serde(flatten)]
+    pub action: RemoteAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum RemoteAction {
+    Start,
+    Stop,
+    Frame,
+    Input { frame: String, input: RemoteInput },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DragPoint {
+    pub x: f64,
+    pub y: f64,
+    pub elapsed: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum RemoteInput {
+    Tap { x: f64, y: f64 },
+    Scroll { x: f64, y: f64, #[serde(rename = "deltaY")] delta_y: f64 },
+    Drag { points: Vec<DragPoint> },
+    Text { text: String },
+    Key { key: String },
+}
+
 /// Command fetched from `experimental.browser/command` (`Browser.Command`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Command {
@@ -269,6 +303,8 @@ pub struct Command {
     pub inspect: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<TargetMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Box<RemoteCommand>>,
 }
 
 impl Command {

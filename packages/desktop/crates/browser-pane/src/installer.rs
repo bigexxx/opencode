@@ -23,7 +23,10 @@ pub(crate) use net_trust::sidecar::{debug_env_os as dev_override, is_reparse_or_
 /// revision (`158.0.7.49`). Bump it when the app needs an engine built from newer engine code (a
 /// protocol change); a release of a newer CEF with the same revision is an update for every app
 /// that accepts it.
-pub const ENGINE_REVISION: u32 = 63;
+/// The fork adds an optional field to Emulate and advertises it at handshake.
+/// Keep the published upstream engine usable for all other operations.
+pub const ENGINE_REVISION: u32 = 63001;
+pub(crate) const BASE_REVISION: u32 = 63;
 pub const ENGINE_BUNDLE_NAME: &str = if cfg!(any(windows, target_os = "linux")) {
     "OpenCode Browser Engine"
 } else {
@@ -300,7 +303,7 @@ impl Version {
 
     /// Whether this build speaks to an engine of this version.
     pub fn accepted(self) -> bool {
-        self.revision == ENGINE_REVISION
+        matches!(self.revision, ENGINE_REVISION | BASE_REVISION)
     }
 }
 

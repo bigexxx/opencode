@@ -679,6 +679,7 @@ fn step_reopen_residency(residency: &mut crate::residency::TabResidency, has_eng
 
 pub(crate) fn new_tab(id: u64, url: String, surface: TabSurface, viewport_pt: (f32, f32), scale: f32, context: ContextKind) -> BrowserTab {
     BrowserTab {
+        user_agent: None,
         id,
         url,
         title: String::new(),

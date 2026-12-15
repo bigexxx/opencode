@@ -247,6 +247,7 @@ impl BrowserHost {
             file_roots: Vec::new(),
             viewport_pt: (800.0, 600.0),
             device: None,
+            user_agent: None,
             scale: 2.0,
             sent_resize: None,
             has_engine_tab: true,

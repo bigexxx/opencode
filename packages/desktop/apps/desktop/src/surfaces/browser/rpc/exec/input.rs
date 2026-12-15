@@ -22,6 +22,7 @@ use crate::App;
 type Target = ResolvedRef;
 
 pub(super) enum InputStep {
+    WaitUntil(Instant),
     ResolvePoint(Target),
     ResolvePointNoScroll(Target),
     StoreFromCenter,
@@ -284,7 +285,7 @@ fn push_check_steps(steps: &mut VecDeque<InputStep>, bid: Target, checked: bool)
     steps.push_back(InputStep::CallCheckPre { bid, checked });
 }
 
-fn launch_steps(att: &SessionAttachment, app: &mut App, host_id: u64, steps: VecDeque<InputStep>) -> StepOutcome {
+pub(super) fn launch_steps(att: &SessionAttachment, app: &mut App, host_id: u64, steps: VecDeque<InputStep>) -> StepOutcome {
     let mut state = InputState {
         host_id,
         steps,

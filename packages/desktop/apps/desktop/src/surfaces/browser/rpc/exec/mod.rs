@@ -12,6 +12,7 @@ mod point;
 pub(super) mod profile;
 mod profile_analyze;
 pub(super) mod read;
+pub(super) mod remote;
 mod reuse;
 mod same_doc;
 pub(super) mod settle;
@@ -55,6 +56,7 @@ enum ExecPhase {
     Eval(EvalState),
     Wait(WaitState),
     Screenshot(ScreenshotState),
+    Remote(Box<remote::Pending>),
     NetworkGet(NetworkGetState),
     Input(InputState),
     Dialog(DialogState),
@@ -73,6 +75,7 @@ impl ExecPhase {
             Self::Eval(s) => s.host_id,
             Self::Wait(s) => s.host_id,
             Self::Screenshot(s) => s.host_id,
+            Self::Remote(s) => s.host_id,
             Self::NetworkGet(s) => s.host_id,
             Self::Input(s) => s.host_id,
             Self::Dialog(s) => s.host_id,
@@ -96,6 +99,7 @@ impl ExecPhase {
             }
             Self::Wait(s) => Some(s.next_poll.min(s.deadline)),
             Self::Input(s) => s.next_wake(),
+            Self::Remote(s) => s.next_wake(),
             _ => None,
         }
     }
@@ -129,6 +133,7 @@ impl ExecPhase {
             Self::Eval(st) => st.cancel_cleanup(app),
             Self::Wait(st) => st.cancel_cleanup(app),
             Self::Screenshot(st) => st.cancel_cleanup(app),
+            Self::Remote(st) => st.cancel(app),
             Self::NetworkGet(st) => app.workspace_panes.browser.host.cancel_cdp(st.cdp_req),
             Self::Input(st) => st.cancel_cleanup(app),
             Self::Dialog(st) => app.workspace_panes.browser.host.cancel_cdp(st.cdp_req),

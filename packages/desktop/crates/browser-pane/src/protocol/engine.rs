@@ -44,6 +44,8 @@ pub enum EngineMsg {
         /// The engine serves isolated `oc-preview://` tabs.
         #[serde(default)]
         preview: bool,
+        #[serde(default)]
+        tab_user_agent: bool,
         /// The engine resets Chromium's `HostContentSettingsMap` on one-time/revoked permissions
         /// and supports `HostMsg::ResetPermission` + `AnswerPermission.dismiss`.
         #[serde(default)]

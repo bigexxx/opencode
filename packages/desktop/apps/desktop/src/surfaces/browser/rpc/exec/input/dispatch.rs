@@ -88,6 +88,10 @@ pub(super) fn dispatch_next_step(att: &SessionAttachment, app: &mut App, st: &mu
     let step = st.steps.pop_front()?;
     let hid = st.host_id;
     let res: Result<Option<u64>, String> = match &step {
+        InputStep::WaitUntil(deadline) => {
+            st.drag_deadline = (*deadline > now).then_some(*deadline);
+            return None;
+        }
         InputStep::ResolvePoint(target) => match PointResolver::start(att, app, hid, target.clone()) {
             Ok(resolver) => {
                 st.point = Some(resolver);

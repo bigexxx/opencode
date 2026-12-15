@@ -98,6 +98,7 @@ pub(crate) use win_startup_luid::gate as win_startup_tier_gate;
 
 #[derive(Clone, Debug)]
 pub struct BrowserTab {
+    pub(crate) user_agent: Option<Box<str>>,
     pub device: Option<crate::device::Device>,
     pub id: u64,
     pub url: String,

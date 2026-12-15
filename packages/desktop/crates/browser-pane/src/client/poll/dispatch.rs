@@ -13,6 +13,7 @@ impl BrowserHost {
         let mut mutated = true;
         match msg {
             EngineMsg::Ready {
+                tab_user_agent,
                 downloads,
                 policy,
                 prompts,
@@ -55,6 +56,7 @@ impl BrowserHost {
                     return;
                 }
                 self.caps = EngineCaps::Known {
+                    tab_user_agent,
                     downloads, policy, prompts, popups, find, context_menu,
                     partitions, remote_proxy, agent_tools, preview, extensions,
                     permission_sync, frame_authority, cookies, agent_files, passkeys, trace_isolation,

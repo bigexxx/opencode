@@ -2,10 +2,12 @@
 use crate::wire::device::{Device, Profile};
 use serde_json::{Value, json};
 
-pub(super) fn apply(device: Option<&Device>, scale: f32, mut send: impl FnMut(&str, Value)) {
+pub(super) fn apply(device: Option<&Device>, scale: f32, user_agent: Option<&str>, mut send: impl FnMut(&str, Value)) {
     let profile = device.map_or(Profile::Desktop, |d| d.profile);
     let mobile = profile != Profile::Desktop;
-    let agent = if mobile {
+    let agent = if let Some(value) = user_agent.filter(|s| !s.is_empty() && s.len() <= 1024 && s.trim() == *s && s.bytes().all(|b| (32..=126).contains(&b))) {
+        json!({"userAgent": value})
+    } else if mobile {
         let phone = profile == Profile::Phone;
         let windows = profile == Profile::WindowsTablet;
         let os = if windows {

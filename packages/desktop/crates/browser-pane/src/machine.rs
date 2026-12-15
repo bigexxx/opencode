@@ -725,6 +725,7 @@ pub(crate) enum EngineCaps {
     #[default]
     Unknown,
     Known {
+        tab_user_agent: bool,
         downloads: bool,
         policy: bool,
         prompts: bool,

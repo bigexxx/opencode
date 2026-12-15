@@ -77,13 +77,13 @@ impl EngineManager {
                 for t in self.tabs.values() { self.send_color_scheme(&t.host, dark); }
             }
             HostMsg::SetFrameRate { tab_id, fps } => self.set_frame_rate(tab_id, fps),
-            HostMsg::Emulate { tab_id, device, scale } => {
+            HostMsg::Emulate { tab_id, device, scale, user_agent } => {
                 if let Some(t) = self.tabs.get(&tab_id)
                     && self.contexts.is_tab_ready(tab_id)
                 {
                     let applied = if device.is_some() && scale.is_finite() { scale.clamp(0.25, 4.0) } else { 1.0 };
                     t.emulation_scale.store(applied.to_bits(), Ordering::Release);
-                    emulation::apply(device.as_ref(), scale, |method, params| self.send_internal_cdp(&t.host, method, params));
+                    emulation::apply(device.as_ref(), scale, user_agent.as_deref(), |method, params| self.send_internal_cdp(&t.host, method, params));
                 }
             }
             HostMsg::Resize { tab_id, width_pt, height_pt, scale } => {

@@ -52,6 +52,7 @@ impl EngineManager {
             pid: std::process::id(),
             downloads: true,
             policy: true,
+            tab_user_agent: true,
             prompts,
             popups: true,
             find: true,

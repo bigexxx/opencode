@@ -431,8 +431,10 @@ impl BrowserHost {
         emulate: Option<(crate::device::Device, f32)>,
     ) {
         self.send(HostMsg::SetZoom { tab_id, factor: zoom });
-        if let Some((device, scale)) = emulate {
-            self.send(HostMsg::Emulate { tab_id, device: Some(device), scale });
+        let user_agent = self.tab(tab_id).and_then(|tab| tab.user_agent.clone());
+        if emulate.is_some() || user_agent.is_some() {
+            let (device, scale) = emulate.map_or((None, 1.0), |(d, s)| (Some(d), s));
+            self.send(HostMsg::Emulate { tab_id, device, scale, user_agent });
         }
     }
 

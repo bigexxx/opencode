@@ -106,7 +106,7 @@ pub enum HostMsg {
         fps: u32,
     },
     Resize { tab_id: u64, width_pt: f32, height_pt: f32, scale: f32 },
-    Emulate { tab_id: u64, device: Option<crate::device::Device>, scale: f32 },
+    Emulate { tab_id: u64, device: Option<crate::device::Device>, scale: f32, #[serde(skip_serializing_if = "Option::is_none")] user_agent: Option<Box<str>> },
     MouseMove { tab_id: u64, x: f32, y: f32, mods: u8, leave: bool },
     MouseButton {
         tab_id: u64,

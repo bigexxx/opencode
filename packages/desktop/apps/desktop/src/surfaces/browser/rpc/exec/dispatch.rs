@@ -66,6 +66,10 @@ pub(in super::super) fn start_command(
         return false;
     }
     att.last_activity = now;
+    if cmd.remote.is_none() && att.remote.held(now) {
+        finish_and_reply(att, app, &connection_id, request_id, op_fail("Browser is under remote control."), now);
+        return false;
+    }
     // A crash or hang left the engine dead: this command spawns one fresh engine and waits for it,
     // instead of failing on the dead one's last stderr for the rest of the run. Every command
     // starts here, and nothing mid-command does, so a respawn that dies during this command
@@ -212,6 +216,19 @@ fn dispatch_verified_command(
     waker: Option<Waker>,
     tx: &mut Tx,
 ) -> (StepOutcome, bool) {
+    if let Some(remote) = cmd.remote.as_deref() {
+        return (StepOutcome::from_res(super::remote::start(att, app, cmd, remote, now)), false);
+    }
+    if cmd.action_type() == Some("set_user_agent") {
+        let result = super::cmd_tab_id(cmd).and_then(|wire| {
+            let id = super::resolve_tab_and_guard(att, app, wire, "set_user_agent")?;
+            let value = cmd.action["userAgent"].as_str();
+            app.workspace_panes.browser.host.set_user_agent(id, value).map_err(op_fail)?;
+            let tab = att.wire_tab(app, id).ok_or_else(|| op_fail("Tab unavailable."))?;
+            Ok(StepOutcome::Done(Outcome::ok(serde_json::json!({"tab": tab, "userAgent": value}), vec![])))
+        });
+        return (StepOutcome::from_res(result), false);
+    }
     if let Some(res) = dialog::try_start(att, app, cmd, tx) {
         return res;
     }
@@ -380,6 +397,7 @@ pub(in super::super) fn poll_commands(
                 ExecPhase::Eval(st) => read::step_eval(att, app, st),
                 ExecPhase::Wait(st) => read::step_wait(att, app, st, now),
                 ExecPhase::Screenshot(st) => capture::step_screenshot(att, app, st, waker.clone()),
+                ExecPhase::Remote(st) => st.poll(att, app, now),
                 ExecPhase::NetworkGet(st) => capture::step_network_get(att, app, st),
                 ExecPhase::Input(st) => input::step_input(att, app, st, now),
                 ExecPhase::Dialog(st) => {
