@@ -99,15 +99,15 @@ impl Server {
     }
 
     /// Stages a revert at `message` (`POST /api/session/:id/revert/stage`).
-    pub fn revert_stage(&self, session: &str, message: &str) -> Result<Value, WireError> {
-        self.write_within("POST", &format!("/api/session/{session}/revert/stage"), Some(serde_json::json!({ "messageID": message })), REVERT_TIMEOUT)
+    pub fn revert_stage(&self, session: &str, message: &str, files: bool) -> Result<Value, WireError> {
+        self.write_within("POST", &format!("/api/session/{session}/revert/stage"), Some(serde_json::json!({ "messageID": message, "files": files })), REVERT_TIMEOUT)
     }
 
     /// Desktop's rewind sequence: `interrupt`, `wait`, then `revert/stage` at `message`.
-    pub fn revert_to(&self, session: &str, message: &str) -> Result<Value, WireError> {
+    pub fn revert_to(&self, session: &str, message: &str, files: bool) -> Result<Value, WireError> {
         self.interrupt(session)?;
         self.wait(session)?;
-        self.revert_stage(session, message)
+        self.revert_stage(session, message, files)
     }
 
     /// Clears a staged revert (`DELETE /api/session/:id/revert`), restoring reverted messages.

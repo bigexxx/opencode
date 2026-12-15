@@ -617,8 +617,8 @@ pub(super) fn spawn_workers(server: &Server, inbox_tx: &Sender<Incoming>, wake: 
                                 }
                             }
                         }
-                        Write::RevertStage { session, message, settle } => {
-                            let res = if settle { server.revert_to(&session, &message) } else { server.revert_stage(&session, &message) };
+                        Write::RevertStage { session, message, settle, files } => {
+                            let res = if settle { server.revert_to(&session, &message, files) } else { server.revert_stage(&session, &message, files) };
                             res.map(|_| ())
                         }
                         Write::RevertClear(session) => server.revert_clear(&session),

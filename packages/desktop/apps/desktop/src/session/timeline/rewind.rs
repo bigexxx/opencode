@@ -1,6 +1,7 @@
 //! Desktop host adapter for `opencode-feature-history::rewind` (`features/history`).
 
 pub use opencode_feature_history::rewind::*;
+pub(crate) mod preview;
 
 use opencode_kit::client::Write;
 use opencode_kit::model::{Inbox, SessionInfo, Transcript};
@@ -13,6 +14,10 @@ use crate::{App, Source};
 pub(crate) static REWIND: opencode_kernel::Slot<RewindState> = opencode_kernel::Slot::new();
 
 impl RewindHost for App {
+    fn preview_rewind(&mut self, session: &str, message: &str, tx: &mut Tx) -> bool {
+        preview::open(self, session, message, tx)
+    }
+
     fn rewind(&self) -> &RewindState {
         self.kernel.slots.get(&REWIND)
     }

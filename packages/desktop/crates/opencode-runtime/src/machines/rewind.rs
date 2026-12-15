@@ -48,7 +48,7 @@ pub enum Operation<D = SavedDraft> {
     /// may drop the prompt before the cancel's answer lands.
     Withdraw { message: String, draft: D },
     /// `draft` is the composer's before the press, `restored` the rewound prompt's words.
-    Rewind { message: String, prior: Option<String>, draft: D, restored: D, rollback: Rollback<D> },
+    Rewind { message: String, files: bool, prior: Option<String>, draft: D, restored: D, rollback: Rollback<D> },
     Redo { rollback: Rollback<D> },
     /// The Rewound toast's Undo: stage the earlier boundary and put the draft from before the
     /// rewind back.

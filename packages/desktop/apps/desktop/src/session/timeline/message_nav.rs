@@ -248,6 +248,7 @@ impl Feature<App> for HistoryFeature {
         builder.register_slot(&JUMP);
         builder.register_slot(&crate::fork::FORK);
         builder.register_slot(&crate::rewind::REWIND);
+        crate::rewind::preview::register(builder);
         builder.register_overlay(
             OverlayRegistration::<App>::new(crate::fork::FORK_OVERLAY_ID)
                 .with_render(crate::overlays::layer::DIALOG, |s, cx| {

@@ -220,6 +220,7 @@ impl RewindState {
                         draft,
                         restored,
                         rollback,
+                        ..
                     } => {
                         total = total
                             .saturating_add(message.capacity())

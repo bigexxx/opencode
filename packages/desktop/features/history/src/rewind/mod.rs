@@ -125,6 +125,7 @@ pub trait RewindHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback {
     fn is_simulated(&self) -> bool { false }
     fn clear_playback(&mut self, _session: &str) {}
     fn send_write(&mut self, _write: Write) -> bool { false }
+    fn preview_rewind(&mut self, _session: &str, _message: &str, _tx: &mut Tx) -> bool { false }
     fn status_text(&self) -> &str { "" }
     fn format_wire_error(&self, err: &WireError) -> String { err.to_string() }
     fn touch_peer(&mut self) {}
@@ -219,7 +220,7 @@ pub fn draft_from_message_with(
 
 /// Rewinds `session` to user message `message_id` (the message menu's Undo or Revert to here),
 /// or withdraws it when it's still in the inbox.
-pub fn rewind_to(host: &mut dyn RewindHost, session: &str, message_id: &str, _tx: &mut Tx) {
+pub fn rewind_to(host: &mut dyn RewindHost, session: &str, message_id: &str, tx: &mut Tx) {
     close_message_menu(host);
     if !can_rewind_session(host, session) || host.rewind().busy(session) {
         return;
@@ -233,6 +234,15 @@ pub fn rewind_to(host: &mut dyn RewindHost, session: &str, message_id: &str, _tx
         let operation = Operation::Withdraw { message: message_id.to_owned(), draft };
         let now = host.clock();
         step_revert(host, session, Event::Requested { operation, now });
+        return;
+    }
+    if !host.preview_rewind(session, message_id, tx) {
+        confirm_rewind(host, session, message_id, true);
+    }
+}
+
+pub fn confirm_rewind(host: &mut dyn RewindHost, session: &str, message_id: &str, files: bool) {
+    if !can_rewind_session(host, session) || host.rewind().busy(session) {
         return;
     }
     let Some(body) = host.transcript(session).and_then(|t| {
@@ -260,7 +270,7 @@ pub fn rewind_to(host: &mut dyn RewindHost, session: &str, message_id: &str, _tx
     let toast = host.toast_rewound(UndoRewind { session: session.to_owned(), attempt });
 
     let rollback = Rollback { revert: prior.clone(), stopped, draft: Some(prior_draft.clone()), left: Some(restored.clone()), toast: Some(toast) };
-    let operation = Operation::Rewind { message: message_id.to_owned(), prior, draft: prior_draft, restored, rollback };
+    let operation = Operation::Rewind { message: message_id.to_owned(), files, prior, draft: prior_draft, restored, rollback };
     let now = host.clock();
     step_revert(host, session, Event::Requested { operation, now });
 }
@@ -334,9 +344,9 @@ fn revert_effect(host: &mut dyn RewindHost, session: &str, effect: Effect) {
         Effect::Run { attempt, operation } => {
             let write = match &operation {
                 Operation::Withdraw { message, .. } => Write::Cancel { session: session.to_owned(), item: message.clone() },
-                Operation::Rewind { message, .. } => Write::RevertStage { session: session.to_owned(), message: message.clone(), settle: true },
+                Operation::Rewind { message, files, .. } => Write::RevertStage { session: session.to_owned(), message: message.clone(), settle: true, files: *files },
                 Operation::Redo { .. } | Operation::UndoRewind { prior: None, .. } => Write::RevertClear(session.to_owned()),
-                Operation::UndoRewind { prior: Some(prior), .. } => Write::RevertStage { session: session.to_owned(), message: prior.clone(), settle: false },
+                Operation::UndoRewind { prior: Some(prior), .. } => Write::RevertStage { session: session.to_owned(), message: prior.clone(), settle: false, files: true },
             };
             // The fixture and the storybook act as if the server agreed at once.
             if host.is_simulated() {
