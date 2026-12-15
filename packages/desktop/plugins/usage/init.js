@@ -49,6 +49,43 @@ module.exports = plugin.defineWindow((ctx) => {
     // Compact per-catalog set of Console-served provider IDs (never retains `Models.List()`).
     let servedProviders = null;
     let lastPublished = null;
+    let weekly = { kind: "idle", rows: [] };
+
+    function refreshWeekly() {
+        if (!Server.IsLive() || weekly.kind === "loading") return;
+        const request = { kind: "loading", rows: weekly.rows };
+        weekly = request;
+        const directory = Server.EncodeUri(Composer.Directory());
+        task.spawn(async () => {
+            const rows = [];
+            for (const provider of ["openai", "claude-agent"]) {
+                if (weekly !== request) return;
+                const path = `/api/provider/${provider}/usage?location%5Bdirectory%5D=${directory}`;
+                const res = await Server.RequestAsync("GET", path, null, { timeout: 15 });
+                if (weekly !== request) return;
+                if (!res.ok || !res.json) continue;
+                const usage = res.json.data || res.json;
+                for (const window of usage.windows || []) {
+                    const fable = window.name.toLowerCase().includes("fable");
+                    if (window.name !== "Weekly" && !fable) continue;
+                    const name = provider === "openai" ? "ChatGPT" : fable ? "Fable" : "Claude Code";
+                    rows.push({ name, left: Math.round(window.remainingPercent), reset: window.resetsAt });
+                }
+            }
+            weekly = { kind: "ready", rows, at: System.Now() };
+            changed.Fire();
+        });
+    }
+
+    ctx.AddTitlebarItem({
+        id: "weekly",
+        show() {
+            if (!weekly.rows.length) return null;
+            const label = weekly.rows.map(r => `${r.name} ${r.left}%`).join(" · ");
+            return { label, title: `${I18n.T("usage.go.weekly")} · ${I18n.T("usage.budget.left", { amount: label })}`, icon: "credit-card" };
+        },
+        run: () => openDialog(),
+    });
 
     function computeWorkspaceSig(models) {
         const map = {};
@@ -86,6 +123,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function clearCache(clearPublished) {
         invalidationGen++;
+        weekly = { kind: "idle", rows: [] };
+        changed.Fire();
         for (const k of Object.keys(cache)) {
             delete cache[k];
         }
@@ -362,6 +401,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function openDialog() {
+        refreshWeekly();
         const directory = Composer.Directory();
         const cm = Composer.Model();
         const model = cm != null ? { provider: cm.providerId, model: cm.modelId, name: cm.name } : null;
@@ -527,6 +567,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
                 return v.Memo("usage-dialog-body", memoVersion, () => {
                     return getView().render(I18n, load, model, credits, nowMs, {
+                        weekly: pLoad == null ? weekly.rows : [],
                         onRetry: retry,
                         onSwitch: () => {
                             closeState();
@@ -577,6 +618,7 @@ module.exports = plugin.defineWindow((ctx) => {
         servedProviders = null;
         workspaceSig = null;
         clearCache(true);
+        refreshWeekly();
         reloadOpenDialog();
         if (modelPickerOpen) {
             refreshForPicker();
@@ -604,6 +646,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     });
     Sessions.RoutedChanged.Connect(() => {
+        if (weekly.kind === "idle" || (weekly.kind === "ready" && System.Now() - weekly.at >= 300000)) refreshWeekly();
         publishBadges();
         ensureLimitsForActiveModel();
     });
@@ -612,6 +655,7 @@ module.exports = plugin.defineWindow((ctx) => {
         servedProviders = null;
         workspaceSig = null;
         clearCache(false);
+        refreshWeekly();
         reloadOpenDialog();
         publishBadges();
         ensureLimitsForActiveModel();
@@ -620,6 +664,7 @@ module.exports = plugin.defineWindow((ctx) => {
     Server.OnEvent("credential.updated").Connect(onAccountChanged);
     Server.OnEvent("integration.updated").Connect(onAccountChanged);
     Server.OnEvent("session.execution.succeeded").Connect((event) => {
+        if (weekly.kind === "idle" || (weekly.kind === "ready" && System.Now() - weekly.at >= 300000)) refreshWeekly();
         const routed = Sessions.Routed();
         if (routed == null) {
             return;
@@ -637,5 +682,6 @@ module.exports = plugin.defineWindow((ctx) => {
     });
     ensureLimitsForActiveModel();
 
+    refreshWeekly();
     ctx.Disposing.Connect(closeState);
 });

@@ -477,7 +477,17 @@ view.render = function (I18n, load, model, credits, nowMs, callbacks) {
             closeLabel: I18n.T("ui.common.close"),
             wrapTitle: false,
         }),
-        ui.col({ key: "usage-body", w: "full", gap: 16 }, [body]),
+        ui.col({ key: "usage-body", w: "full", gap: 16 }, [
+            ...(callbacks.weekly || []).map(r => ui.col(ITEM, [
+                ui.row({ w: "full", align: "center" }, [
+                    line(dir, `${r.name} · ${I18n.T("usage.go.weekly")}`, LINE_MED, "text-chrome", { grow: 1 }),
+                    spend(dir, I18n.T("usage.budget.left", { amount: `${r.left}%` }),
+                          I18n.T("usage.footer.resets", { time: formatTime(I18n, r.reset) }), r.left <= 0),
+                ]),
+                track(r.left / 100, r.left <= 0),
+            ])),
+            body,
+        ]),
         foot,
     ]);
 };
