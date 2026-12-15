@@ -86,6 +86,9 @@ pub(super) fn jump(url: &str, own: &str) -> Option<Jump> {
     } else if path.eq_ignore_ascii_case("session") {
         let id = query.split('&').find_map(|pair| pair.strip_prefix("id=")).map(unpercent)?;
         (!id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)).then_some(Jump::Session(id))
+    } else if let Some(id) = path.strip_prefix("session/") {
+        (id.starts_with("ses_") && (5..=256).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+            .then(|| Jump::Session(id.to_owned()))
     } else {
         None
     }
