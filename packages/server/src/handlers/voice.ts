@@ -31,7 +31,7 @@ export const VoiceHandler = HttpApiBuilder.group(
           "voice.transcribe",
           Effect.fn("server.voice.transcribe")(function* (request) {
             const text = yield* withVoice((voice) =>
-              voice.transcribe(request.payload, request.query.format).pipe(
+              voice.transcribe(request.payload, request.query.format, request.query.sessionID).pipe(
                 Effect.mapError((error) =>
                   error._tag === "Voice.InvalidRequestError"
                     ? new InvalidRequestError({ message: error.message })

@@ -1,3 +1,4 @@
+import { Session } from "@opencode/schema/session"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 import { InvalidRequestError, LocationNotFoundError, ServiceUnavailableError } from "../errors.js"
@@ -50,7 +51,10 @@ export const VoiceTransport = Schema.Union([
 export const VoiceGroup = HttpApiGroup.make("server.voice")
   .add(
     HttpApiEndpoint.post("voice.transcribe", "/api/experimental/voice/transcribe", {
-      query: Schema.Struct({ format: Schema.Literals(["webm", "m4a", "wav"]) }),
+      query: Schema.Struct({
+        format: Schema.Literals(["webm", "m4a", "wav"]),
+        sessionID: Schema.optional(Session.ID),
+      }),
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       success: Schema.Struct({ data: Schema.Struct({ text: Schema.String }) }),
       error: [InvalidRequestError, ServiceUnavailableError, LocationNotFoundError],

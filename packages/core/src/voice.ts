@@ -11,14 +11,19 @@ import {
   type RealtimeTransportType,
 } from "@opencode/ai/experimental"
 import { openai } from "@opencode/ai/providers/openai"
+import type { Document } from "@opencode/schema/config"
+import type { Session } from "@opencode/schema/session"
+import type { SessionMessage } from "@opencode/schema/session-message"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpClient } from "effect/http"
+import { Config } from "./config.js"
 import { Credential } from "./credential.js"
 import { AIHttpClient, aiHttpClient } from "./effect/app-node-platform.js"
 import { Integration } from "./integration.js"
 import { Model } from "./model.js"
 import { ModelsDev } from "./models-dev.js"
+import { SessionStore } from "./session/store.js"
 
 export interface ModelInfo {
   readonly model: string
@@ -52,7 +57,11 @@ export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Vo
 export type Error = InvalidRequestError | UnavailableError
 
 export interface Interface {
-  readonly transcribe: (audio: Uint8Array, format: "webm" | "m4a" | "wav") => Effect.Effect<string, Error>
+  readonly transcribe: (
+    audio: Uint8Array,
+    format: "webm" | "m4a" | "wav",
+    sessionID?: Session.ID,
+  ) => Effect.Effect<string, Error>
   readonly models: () => Effect.Effect<Models>
   readonly session: (input: SessionInput) => Effect.Effect<RealtimeTransport, Error>
 }
@@ -63,6 +72,8 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const http = yield* AIHttpClient
+    const config = yield* Config.Service
+    const store = yield* SessionStore.Service
     const integrations = yield* Integration.Service
     const modelService = yield* Model.Service
     const modelsDev = yield* ModelsDev.Service
@@ -114,7 +125,8 @@ export const layer = Layer.effect(
             const targetConnection = override ? override.connection : found?.connection
             const transports = resolveTransports(engine, model)
             const available =
-              transports.length > 0 && (targetConnection !== undefined || (model !== undefined && hasDirectAccess(model)))
+              transports.length > 0 &&
+              (targetConnection !== undefined || (model !== undefined && hasDirectAccess(model)))
             return {
               engine,
               provider: targetProvider,
@@ -145,11 +157,10 @@ export const layer = Layer.effect(
                 hostedVoices.some((voice) => voice.id === model.modelID),
             )
             .map((model) =>
-              offer(
-                { model: `${openCodeLive.provider}/${model.id}`, name: model.name },
-                model,
-                { provider: openCodeLive.provider, connection: hosted },
-              ),
+              offer({ model: `${openCodeLive.provider}/${model.id}`, name: model.name }, model, {
+                provider: openCodeLive.provider,
+                connection: hosted,
+              }),
             )
           return [...primary, ...hostedMatched]
         }),
@@ -171,7 +182,8 @@ export const layer = Layer.effect(
             const hasCredential =
               auth === "none" ||
               configuredKey(model) !== undefined ||
-              (connection !== undefined && (auth !== "direct" || connection.type === "env" || connection.method === "key"))
+              (connection !== undefined &&
+                (auth !== "direct" || connection.type === "env" || connection.method === "key"))
             return {
               engine,
               provider: model.providerID,
@@ -259,7 +271,11 @@ export const layer = Layer.effect(
       )
     })
 
-    const transcribe = Effect.fn("Voice.transcribe")(function* (audio: Uint8Array, format: "webm" | "m4a" | "wav") {
+    const transcribe = Effect.fn("Voice.transcribe")(function* (
+      audio: Uint8Array,
+      format: "webm" | "m4a" | "wav",
+      sessionID?: Session.ID,
+    ) {
       if (!audio.length || audio.length > 8 * 1024 * 1024)
         return yield* new InvalidRequestError({ message: "Send a non-empty audio recording of at most 8 MiB." })
 
@@ -278,9 +294,26 @@ export const layer = Layer.effect(
           message: "Dictation needs an OpenAI API key on this server.",
         })
 
+      const settings = (yield* config.entries()).findLast(
+        (entry): entry is Document => entry.type === "document" && entry.info.experimental?.dictation !== undefined,
+      )?.info.experimental?.dictation
+      const model = settings ? (settings.model ?? "gpt-transcribe") : "gpt-4o-mini-transcribe"
+      const multi = model.startsWith("gpt-transcribe")
+      const languages = settings?.languages ?? []
+      const recent =
+        multi && settings?.session_keywords && sessionID
+          ? yield* store.messagesWithRefs({ sessionID, limit: 10, order: "desc" }).pipe(Effect.orElseSucceed(() => []))
+          : []
+      const keywords = dictationKeywords(settings?.keywords ?? [], recent)
+      if (!multi && (languages.length > 1 || keywords.length))
+        return yield* new InvalidRequestError({ message: "Multiple languages or keywords require gpt-transcribe." })
+
       const result = yield* ai.transcription
         .generate({
-          model: openai({ apiKey: Secret.make(credential.key) }).transcription("gpt-4o-mini-transcribe"),
+          model: openai({ apiKey: Secret.make(credential.key) }).transcription(model, { api: "openai-transcription" }),
+          prompt: settings?.prompt,
+          language: multi ? undefined : languages[0],
+          native: multi ? { languages, keywords } : undefined,
           audio: Media.bytes(audio, { webm: "audio/webm", m4a: "audio/mp4", wav: "audio/wav" }[format]),
         })
         .pipe(
@@ -301,8 +334,33 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Integration.node, Model.node, ModelsDev.node, aiHttpClient],
+  deps: [Config.node, Integration.node, Model.node, ModelsDev.node, SessionStore.node, aiHttpClient],
 })
+
+function dictationKeywords(base: readonly string[], messages: readonly SessionMessage.MediaInfo[]) {
+  const terms = new Map(base.map((word) => [word.toLowerCase(), word]))
+  const limit = terms.size + 20
+  for (const message of messages) {
+    const texts =
+      message.type === "user"
+        ? [message.text]
+        : message.type === "assistant"
+          ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+          : []
+    for (const text of texts) {
+      // Only short identifiers from visible prose, never tool output, reasoning or code blocks.
+      const prose = text.slice(0, 4000).replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, " ")
+      for (const token of prose.split(/\s+/)) {
+        const word = /^[(*"`«]*([A-Za-z][A-Za-z0-9_]{1,31})[)`*"».,:;!?]*$/.exec(token)?.[1]
+        if (!word || /^(ghp_|github_pat_|sk_|AKIA)/i.test(word)) continue
+        if (!/[A-Z_]/.test(word) && !token.includes("`")) continue
+        if (!terms.has(word.toLowerCase())) terms.set(word.toLowerCase(), word)
+        if (terms.size >= limit) return [...terms.values()]
+      }
+    }
+  }
+  return [...terms.values()]
+}
 
 /** OpenCode hosts GPT-Live on its OpenAI account, billed to the workspace whose credential starts a session. */
 const openCodeLive = { provider: "opencode" } as const

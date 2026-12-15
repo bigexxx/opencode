@@ -1444,7 +1444,7 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/voice/transcribe`,
-              query: { format: input["format"] },
+              query: { format: input["format"], sessionID: input["sessionID"] },
               body: input["payload"],
               successStatus: 200,
               declaredStatuses: [400, 401, 404, 503],

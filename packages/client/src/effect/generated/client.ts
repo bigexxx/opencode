@@ -1177,7 +1177,7 @@ const EndpointExperimentalVoiceTranscribe =
   (raw: RawClient["server.voice"]) => (input: ExperimentalVoiceTranscribeInput) =>
     preserveEffect<ExperimentalVoiceTranscribeOutput>()(
       raw["voice.transcribe"]({
-        query: { format: input["format"] },
+        query: { format: input["format"], sessionID: input["sessionID"] },
         payload: input["payload"],
       } as ExperimentalVoiceTranscribeRequest).pipe(
         Effect.mapError(mapClientError),

@@ -6786,6 +6786,7 @@ ExperimentalVoiceTranscribeInputFormat {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExperimentalVoiceTranscribeInput {
     pub format: ExperimentalVoiceTranscribeInputFormat,
+    pub session_id: Option<SessionID>,
     pub payload: bytes::Bytes,
 }
 
@@ -14696,6 +14697,20 @@ impl ConfigEntryDocumentInfoIdentitiesValue {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConfigEntryDocumentInfoExperimentalDictation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_keywords: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keywords: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoExperimentalVideoGenerateObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ConfigEntryDocumentInfoModel>,
@@ -14784,6 +14799,8 @@ impl ConfigEntryDocumentInfoExperimentalMachineRelays {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictation: Option<ConfigEntryDocumentInfoExperimentalDictation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portable_shell_scanner: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import { Config } from "@opencode/core/config"
 import { AIHttpClient } from "@opencode/core/effect/app-node-platform"
 import { Credential } from "@opencode/core/credential"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -7,13 +8,35 @@ import { Model } from "@opencode/core/model"
 import { ModelsDev } from "@opencode/core/models-dev"
 import { Provider } from "@opencode/core/provider"
 import { Voice } from "@opencode/core/voice"
+import { SessionStore } from "@opencode/core/session/store"
+import { Session } from "@opencode/schema/session"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Effect, Layer } from "effect"
+import { DateTime, Effect, Layer, Option } from "effect"
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(Layer.empty)
+const sessionID = Session.ID.create()
+const voiceLayer = Voice.layer.pipe(
+  Layer.provideMerge(Config.testLayer()),
+  Layer.provide(
+    Layer.mock(SessionStore.Service, {
+      messagesWithRefs: (input) =>
+        Effect.sync(() => {
+          expect(input).toEqual({ sessionID, limit: 10, order: "desc" })
+          return [
+            SessionMessage.MediaUser.make({
+              id: SessionMessage.ID.create(),
+              time: { created: DateTime.nowUnsafe() },
+              text: "Проверь OpenCode SwiftUI `node_exporter` https://Example.org ```SecretName``` ghp_FakeKey",
+            }),
+          ]
+        }),
+    }),
+  ),
+)
 
 const credential = (id: string, method: "key" | "oauth") => ({
   type: "credential" as const,
@@ -138,7 +161,7 @@ const start = (
     }),
   ).pipe(
     Effect.provide(
-      Voice.layer.pipe(
+      voiceLayer.pipe(
         Layer.provide(
           Layer.mergeAll(
             modelsDev,
@@ -198,12 +221,22 @@ testEffect(AppNodeBuilder.build(LayerNode.group([Integration.node, Credential.no
       })
       const text = yield* service.transcribe(bytes, "webm")
       expect(text).toBe("Привет")
+      const config = yield* Config.Test
+      const dictation = {
+        session_keywords: true,
+        model: "gpt-transcribe",
+        languages: ["ru", "en"],
+        keywords: ["OpenCode", "Dart"],
+        prompt: "Dev",
+      }
+      yield* config.setEntries([Option.getOrThrow(Config.parseInline(JSON.stringify({ experimental: { dictation } })))])
+      expect(yield* service.transcribe(bytes, "wav", sessionID)).toBe("Привет")
       expect((yield* service.transcribe(new Uint8Array(), "webm").pipe(Effect.flip))._tag).toBe(
         "Voice.InvalidRequestError",
       )
     }).pipe(
       Effect.provide(
-        Voice.layer.pipe(
+        voiceLayer.pipe(
           Layer.provide(
             Layer.mergeAll(
               modelsDev,
@@ -216,7 +249,18 @@ testEffect(AppNodeBuilder.build(LayerNode.group([Integration.node, Credential.no
                       Effect.sync(() => {
                         expect(req.url).toBe("https://api.openai.com/v1/audio/transcriptions")
                         expect(req.headers.authorization).toBe("Bearer sk-stored")
-                        expect(req.body._tag).toBe("FormData")
+                        if (req.body._tag !== "FormData") throw new Error("Missing multipart body")
+                        const form = req.body.formData
+                        const file = form.get("file")
+                        if (file instanceof File && file.name === "audio.wav") {
+                          expect(form.get("model")).toBe("gpt-transcribe")
+                          expect(form.getAll("languages[]")).toEqual(["ru", "en"])
+                          expect(form.getAll("keywords[]")).toEqual(["OpenCode", "Dart", "SwiftUI", "node_exporter"])
+                          expect(form.get("prompt")).toBe("Dev")
+                          expect(form.has("language")).toBe(false)
+                        } else {
+                          expect(form.get("model")).toBe("gpt-4o-mini-transcribe")
+                        }
                         return HttpClientResponse.fromWeb(req, Response.json({ text: " Привет " }))
                       }),
                     ),
@@ -309,7 +353,7 @@ it.effect("lists voice models with availability and default without resolving cr
     const list = (connections: Partial<Record<string, Integration.Info["connections"]>>) =>
       Effect.flatMap(Voice.Service, (voice) => voice.models()).pipe(
         Effect.provide(
-          Voice.layer.pipe(
+          voiceLayer.pipe(
             Layer.provide(
               Layer.mergeAll(
                 modelsDev,
@@ -431,7 +475,7 @@ it.effect("offers hosted GPT-Live only while its config leaves it on, at the URL
       Effect.flatMap(Voice.Service, (voice) => voice.models()).pipe(
         Effect.map((result) => result.models.filter((item) => item.provider === "opencode").map((item) => item.model)),
         Effect.provide(
-          Voice.layer.pipe(
+          voiceLayer.pipe(
             Layer.provide(
               Layer.mergeAll(
                 modelsDev,
@@ -509,7 +553,7 @@ it.effect("offers and connects custom gateway and keyless local realtime models"
     }
 
     const customModels = [litellmDirect, litellmEphemeral, localVllm, missingBaseURL, missingKey]
-    const layer = Voice.layer.pipe(
+    const layer = voiceLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           modelsDev,
@@ -623,7 +667,7 @@ it.effect("forwards configured baseURL and headers for built-in voice providers"
       voice.session({ model: "gpt-realtime-2.1", transport: { type: "websocket" } }),
     ).pipe(
       Effect.provide(
-        Voice.layer.pipe(
+        voiceLayer.pipe(
           Layer.provide(
             Layer.mergeAll(
               modelsDev,
@@ -676,7 +720,7 @@ it.effect("does not let a local OpenAI key shadow OpenCode Console realtime mode
       openai: [credential("active", "key")],
       opencode: [credential("console", "oauth")],
     }
-    const layer = Voice.layer.pipe(
+    const layer = voiceLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           modelsDev,

@@ -895,6 +895,9 @@ pub fn experimental_voice_transcribe(
     let mut call =
         Call::new("POST", "/api/experimental/voice/transcribe".to_owned(), Reply::Data, 200, &[400, 401, 404, 503]);
     call.query("format", &input.format);
+    if let Some(value) = &input.session_id {
+        call.query("sessionID", value);
+    }
     call.bytes(input.payload.clone());
     call
 }

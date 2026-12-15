@@ -1671,6 +1671,7 @@ export interface ExperimentalGenerateApi<E = never> {
 
 export type ExperimentalVoiceTranscribeInput = {
   readonly format: "webm" | "m4a" | "wav"
+  readonly sessionID?: Session.ID | undefined
   readonly payload: globalThis.Uint8Array
 }
 export type ExperimentalVoiceTranscribeOutput = { readonly text: string }

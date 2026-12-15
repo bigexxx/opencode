@@ -67,7 +67,7 @@
 "experimental.generate.video.create":{"model":{"id":"s1","providerID":"s1","variant":"s1"},"prompt":"s0","start":{"data":"s1","mime":"s1","name":"s1"},"end":{"data":"s1","mime":"s1","name":"s1"},"references":[{"data":"s2","mime":"s2","name":"s2"}],"duration":2,"aspect":"s1","resolution":"480p","sound":true},
 "experimental.generate.video.get":{"id":"s0"},
 "experimental.generate.decisions":{"model":{"id":"s1","providerID":"s1","variant":"s1"},"input":[{"type":"text","text":"s3"}],"questions":[{"type":"predicate","name":"s3","instructions":"s3","criteria":{"true":"s4","false":"s4"}}]},
-"experimental.voice.transcribe":{"format":"webm"},
+"experimental.voice.transcribe":{"format":"webm","sessionID":"s1"},
 "experimental.voice.models":{},
 "experimental.voice.session":{"model":"s0","session":{"key":"any"},"transport":{"type":"webrtc","sdp":"s2","dcid":1.5}},
 "provider.usage":{"providerID":"s0","location":{"directory":"s3"}},

@@ -8,6 +8,23 @@ import { ConfigModel } from "./model.js"
 import { ConfigPolicy } from "./policy.js"
 
 export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
+  dictation: Schema.Struct({
+    session_keywords: Schema.Boolean.pipe(optional).annotate({
+      description: "Include technical terms from recent messages in the current session as OpenAI dictation hints.",
+    }),
+    model: Schema.NonEmptyString.pipe(optional).annotate({
+      description: "OpenAI transcription model. Defaults to gpt-transcribe when dictation settings are present.",
+    }),
+    languages: Schema.Array(Schema.NonEmptyString).pipe(optional).annotate({
+      description: "Expected language codes. Multiple hints require gpt-transcribe.",
+    }),
+    prompt: Schema.String.pipe(optional).annotate({ description: "Context for transcribing a recording." }),
+    keywords: Schema.Array(Schema.String.check(Schema.isPattern(/^[^<>\r\n]+$/)))
+      .pipe(optional)
+      .annotate({
+        description: "Names and technical terms to recognize with gpt-transcribe.",
+      }),
+  }).pipe(optional),
   portable_shell_scanner: Schema.Boolean.pipe(optional).annotate({
     description: "Deprecated: the built-in shell permission scanner is now always enabled.",
   }),

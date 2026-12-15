@@ -456,6 +456,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
 
   const submitView = createMemo(() => composerSubmitView(submission.state()))
   const dictationReady = createMemo(() => available() && adapter.ready() && !submitView().busy && mode() === "normal")
+  const dictationSession = createMemo(() => (adapter.kind === "active-session" ? adapter.session().id : undefined))
   const editID = createMemo(() => options?.queue?.editing())
 
   const commentSendable = () =>
@@ -626,13 +627,14 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
               // Own the mic in the draft, not in the toolbar. Only a different edited item replaces it.
               editID()
               const draft = createComposerEditorActions(prompt.capture().store)
+              const sessionID = dictationSession()
 
               return createDictation(
                 {
                   permission: requestMicrophone,
                   transcribe: (audio, signal) =>
                     serverSDK.api.experimental.voice
-                      .transcribe({ format: "webm", payload: audio }, { signal })
+                      .transcribe({ format: "webm", payload: audio, sessionID }, { signal })
                       .then((r) => r.text),
                   insert: (text) => {
                     // Preserve the selection and native undo when the user kept typing while we transcribed.

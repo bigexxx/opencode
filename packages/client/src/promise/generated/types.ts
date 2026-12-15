@@ -3109,6 +3109,13 @@ export type ConfigEntry =
             | { type: "command"; name: string; command: Array<string> }
         }
         experimental?: {
+          dictation?: {
+            session_keywords?: boolean
+            model?: string
+            languages?: Array<string>
+            prompt?: string
+            keywords?: Array<string>
+          }
           portable_shell_scanner?: boolean
           codemode_vm?: boolean
           all_flags?: boolean
@@ -4764,6 +4771,7 @@ export type ExperimentalGenerateDecisionsOutput = GenerateDecisionsResponse["dat
 
 export type ExperimentalVoiceTranscribeInput = {
   readonly format: "webm" | "m4a" | "wav"
+  readonly sessionID?: string | undefined
   readonly payload: globalThis.Uint8Array | globalThis.Blob
 }
 

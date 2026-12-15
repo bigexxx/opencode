@@ -5524,6 +5524,7 @@ declare module "opencode:plugin" {
         }>
         transcribe: (input: {
           format: "webm" | "m4a" | "wav"
+          sessionID?: string
           payload: string
         }) => Promise<{
           text: string
