@@ -109,6 +109,8 @@ import type {
   ExperimentalSessionContextUsageOutput,
   ExperimentalSessionContextRawInput,
   ExperimentalSessionContextRawOutput,
+  ExperimentalSessionAssetInput,
+  ExperimentalSessionAssetOutput,
   ExperimentalSessionInstructionsEntryListInput,
   ExperimentalSessionInstructionsEntryListOutput,
   ExperimentalSessionInstructionsEntryPutInput,
@@ -357,6 +359,7 @@ import type {
   ExperimentalSpaceUnsubscribeInput,
   ExperimentalSpaceUnsubscribeOutput,
   ExperimentalSpaceResetOutput,
+  ExperimentalLocationScratchOutput,
   ShellListInput,
   ShellListOutput,
   ShellCreateInput,
@@ -754,7 +757,10 @@ const EndpointSessionInboxUpdate = (raw: RawClient["server.session"]) => (input:
 
 const EndpointSessionGenerate = (raw: RawClient["server.session"]) => (input: SessionGenerateInput) =>
   preserveEffect<SessionGenerateOutput>()(
-    raw["session.generate"]({ params: { sessionID: input["sessionID"] }, payload: { prompt: input["prompt"] } }).pipe(
+    raw["session.generate"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { prompt: input["prompt"], files: input["files"], skills: input["skills"] },
+    }).pipe(
       Effect.mapError(mapClientError),
       Effect.map((value) => value.data),
     ),
@@ -980,6 +986,23 @@ const EndpointExperimentalSessionContextRaw =
       ),
     )
 
+const EndpointExperimentalSessionAsset = (raw: RawClient["server.session"]) => (input: ExperimentalSessionAssetInput) =>
+  preserveEffect<ExperimentalSessionAssetOutput>()(
+    raw["session.asset"]({
+      params: { sessionID: input["sessionID"] },
+      query: {
+        type: input["type"],
+        order: input["order"],
+        counts: input["counts"],
+        source: input["source"],
+        messageID: input["messageID"],
+        distinct: input["distinct"],
+        limit: input["limit"],
+        cursor: input["cursor"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointExperimentalSessionInstructionsEntryList =
   (raw: RawClient["server.session"]) => (input: ExperimentalSessionInstructionsEntryListInput) =>
     preserveEffect<ExperimentalSessionInstructionsEntryListOutput>()(
@@ -1029,6 +1052,7 @@ const adaptGroupExperimentalSession = (raw: RawClient["server.session"]) => ({
   revert: { preview: EndpointExperimentalSessionRevertPreview(raw) },
   contextUsage: EndpointExperimentalSessionContextUsage(raw),
   contextRaw: EndpointExperimentalSessionContextRaw(raw),
+  asset: EndpointExperimentalSessionAsset(raw),
   instructions: {
     entry: {
       list: EndpointExperimentalSessionInstructionsEntryList(raw),
@@ -2270,6 +2294,9 @@ const EndpointExperimentalSpaceUnsubscribe =
 const EndpointExperimentalSpaceReset = (raw: RawClient["server.experimental"]) => () =>
   preserveEffect<ExperimentalSpaceResetOutput>()(raw["space.reset"]({}).pipe(Effect.mapError(mapClientError)))
 
+const EndpointExperimentalLocationScratch = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalLocationScratchOutput>()(raw["location.scratch"]({}).pipe(Effect.mapError(mapClientError)))
+
 const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
   persistentPty: {
     read: EndpointExperimentalPersistentPtyRead(raw),
@@ -2348,6 +2375,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     unsubscribe: EndpointExperimentalSpaceUnsubscribe(raw),
     reset: EndpointExperimentalSpaceReset(raw),
   },
+  location: { scratch: EndpointExperimentalLocationScratch(raw) },
 })
 
 const EndpointShellList = (raw: RawClient["server.shell"]) => (input?: ShellListInput) =>

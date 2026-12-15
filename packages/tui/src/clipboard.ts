@@ -11,12 +11,21 @@ import type { ClipboardContent, ClipboardService } from "./context/clipboard"
 export type OwnedClipboardService = Required<ClipboardService> & Readonly<{ dispose(): Promise<void> }>
 
 export function createTuiClipboard(renderer: RendererClipboardBoundary): OwnedClipboardService {
-  return createClipboardAdapter(
+  const clipboard = createClipboardAdapter(
     createClipboard({
       host: createHostClipboard(),
       terminal: createRendererClipboardAdapter(renderer),
     }),
   )
+  if (process.platform !== "darwin" || !process.versions.bun) return clipboard
+  return {
+    ...clipboard,
+    async read() {
+      const { finderFiles } = await import("./finder-files.bun")
+      const urls = finderFiles()
+      return urls ? { data: urls, mime: "text/plain" } : clipboard.read()
+    },
+  }
 }
 
 export function createClipboardAdapter(clipboard: CoreClipboardService): OwnedClipboardService {
