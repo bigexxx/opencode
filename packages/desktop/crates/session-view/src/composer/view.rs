@@ -166,12 +166,11 @@ struct PromptFieldSpec<'a> {
 
 #[inline(never)]
 fn prompt_field_face(p: &Pal, spec: PromptFieldSpec<'_>) -> El {
-    let mut prompt =
-        prompt_dir(crate::style::field(spec.edit, spec.prompt_font), spec.shell).key("prompt");
+    let mut prompt = prompt_dir(crate::style::field(spec.edit, spec.prompt_font), spec.shell)
+        .key("prompt")
+        .label_static(opencode_i18n::t!("ui.promptInput.label"));
     if spec.assistive {
-        prompt = prompt
-            .label_static(opencode_i18n::t!("ui.promptInput.label"))
-            .active_descendant(spec.active_option.unwrap_or_default());
+        prompt = prompt.active_descendant(spec.active_option.unwrap_or_default());
     }
     prompt
         // `ps-4 pt-4 pb-2`, and 12 less the gutter at the end

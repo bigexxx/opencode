@@ -244,6 +244,39 @@ impl DictationHost for App {
         crate::dirs::hex_support()
     }
 
+    fn server_recording(&self) -> Recording {
+        use opencode_plugin_runtime::audio::capture::DictationMic;
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::Duration;
+
+        let crate::Source::Live { server, .. } = &*self.source else {
+            return Box::new(|_, emit| emit(Heard::Failed(Problem::of("No dictation server connected"))));
+        };
+        let server = server.clone();
+        let session = self.active_session_id().map(str::to_owned);
+        Box::new(move |commands, emit| {
+            let mic = match DictationMic::open() {
+                Ok(mic) => mic,
+                Err(error) => return emit(Heard::Failed(Problem::of(error))),
+            };
+            emit(Heard::Ready);
+            loop {
+                match commands.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Cmd::Cancel) | Err(RecvTimeoutError::Disconnected) => return,
+                    Ok(Cmd::Stop) => break,
+                    Err(RecvTimeoutError::Timeout) if mic.ended() => break,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                }
+            }
+            let result = mic.finish().and_then(|wav| server.dictate_wav(&wav, session.as_deref()).map_err(|e| e.to_string()));
+            emit(match result {
+                Ok(words) if !words.trim().is_empty() => Heard::Words(words),
+                Ok(_) => Heard::Failed(Problem::of("No speech detected")),
+                Err(error) => Heard::Failed(Problem::of(error)),
+            });
+        })
+    }
+
     fn dictation_waker(&self) -> Option<Waker> {
         self.launch.inbox_wake.clone()
     }

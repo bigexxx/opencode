@@ -113,6 +113,18 @@ pub fn parse_transcription_result(v: &Value) -> TranscriptionResult {
 }
 
 impl Server {
+    /// Use the connected server's dictation settings, including the recorded draft's vocabulary.
+    pub fn dictate_wav(&self, wav: &[u8], session: Option<&str>) -> Result<String, WireError> {
+        let mut path = String::from("/api/experimental/voice/transcribe?format=wav");
+        if let Some(id) = session {
+            path.push_str("&sessionID=");
+            path.push_str(&encode_component(id));
+        }
+        let response = self.exchange("POST", &path, Some(wav), Some(Duration::from_secs(28)), &[])?;
+        let (body, _, _) = response.json("POST", &path)?;
+        Ok(parse_transcription_result(&body).text)
+    }
+
     /// Lists enabled transcription models (`GET /api/model?types=transcription`).
     pub fn list_transcription_models(&self, directory: Option<&str>) -> Result<Vec<TranscriptionModel>, WireError> {
         let path = match directory.filter(|d| !d.is_empty()) {

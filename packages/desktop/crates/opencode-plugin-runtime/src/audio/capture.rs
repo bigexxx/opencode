@@ -32,6 +32,31 @@ pub(super) use platform::{list_input_devices, start_platform_capture};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use sink::CaptureSink;
 
+/// Record mono 16 kHz WAV on the dictation worker. Dropping the handle cancels capture.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct DictationMic(ActiveCapture);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DictationMic {
+    pub fn open() -> Result<Self, String> {
+        // 250 seconds at 32 KB/s fits the server's 8 MiB upload limit.
+        let config = CaptureConfig { max_seconds: 250, ..CaptureConfig::default() };
+        start_platform_capture(config, Arc::default(), None).map(Self)
+    }
+
+    pub fn ended(&self) -> bool {
+        self.0.is_ended()
+    }
+
+    pub fn finish(self) -> Result<Vec<u8>, String> {
+        let samples = self.0.take_samples();
+        if samples.is_empty() {
+            return Err("No microphone audio recorded".into());
+        }
+        Ok(encode_capture(&samples, &CaptureConfig::default()))
+    }
+}
+
 /// Maximum captured PCM payload (32 MiB = 16M i16 samples).
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_CAPTURE_BYTES: usize = 32 * 1024 * 1024;

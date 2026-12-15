@@ -141,6 +141,9 @@ impl Server {
             ("DELETE", Some(b)) => self.dress_with_limit(a.delete(url).force_send_body(), headers, timeout, limit).header("Content-Type", "application/json").send(b),
             ("PATCH", b) => self.dress_with_limit(a.patch(url), headers, timeout, limit).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
             ("PUT", b) => self.dress_with_limit(a.put(url), headers, timeout, limit).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
+            ("POST", Some(wav)) if path.starts_with("/api/experimental/voice/transcribe?") => {
+                self.dress_with_limit(a.post(url), headers, timeout, limit).header("Content-Type", "application/octet-stream").send(wav)
+            }
             (_, b) => self.dress_with_limit(a.post(url), headers, timeout, limit).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
         };
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]

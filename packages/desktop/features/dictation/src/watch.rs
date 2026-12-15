@@ -13,6 +13,7 @@ use crate::DictationHost;
 pub(crate) enum Backend {
     /// In-process: ready after `Dictation::prepare`, words `FAKE_TRANSCRIBE` after the stop.
     Fake,
+    Server,
     /// The real Hex: its endpoint file, and its data folder (where Windows' Hex is installed).
     Hex { file: PathBuf, support: PathBuf },
 }
@@ -23,7 +24,7 @@ impl Backend {
     /// joins that window to the watcher's changes.
     pub(crate) fn watch(&self, wake: Option<&Waker>) -> Option<Presence> {
         match self {
-            Backend::Fake => Some(Presence::Running),
+            Backend::Fake | Backend::Server => Some(Presence::Running),
             Backend::Hex { .. } if hex_client::MIC_WITHOUT_HEX => None,
             Backend::Hex { file, support } => WATCH.with(|w| {
                 let w = w.get_or_init(|| Watch::spawn(file.clone(), support.clone()));
@@ -45,6 +46,9 @@ pub(crate) fn detect(host: &dyn DictationHost) -> Backend {
     let headless = host.is_headless() || arg("--scene").is_some() || arg("--fixture").is_some();
     if std::env::var_os("SEER_HEX").is_none() && headless {
         return Backend::Fake;
+    }
+    if cfg!(target_os = "macos") && std::env::var_os("SEER_HEX").is_none() {
+        return Backend::Server;
     }
     let support = host.hex_support_dir().unwrap_or_default();
     Backend::Hex { file: hex_client::discovery(&support), support }

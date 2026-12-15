@@ -35,7 +35,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 pub use hex_client::{Fix, Heard, Presence, Problem};
-use hex_client::Cmd;
+pub use hex_client::Cmd;
+
+pub type Recording = Box<dyn FnOnce(&mpsc::Receiver<Cmd>, &mut dyn FnMut(Heard)) + Send>;
 use rune::machine::{Attempt, Seq};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, PhysicalKeyCode, TextEdit, Tx, WakeKey, Waker};
 
@@ -185,6 +187,7 @@ pub trait DictationHost: opencode_kernel::AppEnv {
     }
     /// Hex's application support folder where `local-api.json` lives (`None` if unavailable).
     fn hex_support_dir(&self) -> Option<PathBuf>;
+    fn server_recording(&self) -> Recording;
     /// Window waker used by the Hex presence watcher and dictation thread.
     fn dictation_waker(&self) -> Option<Waker>;
     /// Submits the composer prompt after dictation finishes when Send or Return ended recording.
@@ -315,7 +318,7 @@ impl Dictation {
     pub(crate) fn shows_mic(&self, backend: &Backend) -> bool {
         hex_client::MIC_WITHOUT_HEX
             || self.active()
-            || matches!(backend, Backend::Fake)
+            || matches!(backend, Backend::Fake | Backend::Server)
             || self.presence.is_some_and(|p| p != Presence::Missing)
     }
 
@@ -417,7 +420,7 @@ pub fn apply_fix(host: &mut dyn DictationHost, fix: Fix, tx: &mut Tx) {
     // The fake (storybook, headless) opens nothing.
     let support = match resolve_backend(&*host) {
         Backend::Hex { support, .. } => support.clone(),
-        Backend::Fake => return,
+        Backend::Fake | Backend::Server => return,
     };
     match fix {
         Fix::Install => {
@@ -444,18 +447,21 @@ fn run(host: &mut dyn DictationHost, event: Event) -> bool {
             {
                 drop(host.dictation().waker.set(wake));
             }
+            let record: Recording = match resolve_backend(host) {
+                Backend::Fake => return took,
+                Backend::Server => host.server_recording(),
+                Backend::Hex { file, support } => {
+                    let (file, support) = (file.clone(), support.clone());
+                    Box::new(move |rx, emit| hex_client::dictate(&file, &support, SOURCE, rx, emit))
+                }
+            };
             let d = host.dictation_mut();
-            if let Some(Backend::Hex { file, support }) = d.backend.get() {
+            {
                 let (cmd, rx) = mpsc::channel();
-                let (file, support, heard, waker) = (
-                    file.clone(),
-                    support.clone(),
-                    d.heard.clone(),
-                    d.waker.clone(),
-                );
+                let (heard, waker) = (d.heard.clone(), d.waker.clone());
                 let wakes = waker.get().is_some();
                 std::thread::spawn(move || {
-                    hex_client::dictate(&file, &support, SOURCE, &rx, &mut |h| {
+                    record(&rx, &mut |h| {
                         heard.lock().unwrap_or_else(|e| e.into_inner()).push((attempt, h));
                         if let Some(wake) = waker.get() {
                             wake();
