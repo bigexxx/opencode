@@ -75,15 +75,16 @@ export function resolveAttachmentMediaTarget(
 ): AttachmentMediaTarget {
   if (!file.mime.startsWith("image/")) return NONE_ATTACHMENT_MEDIA_TARGET
 
-  if (file.source?.type === "uri") return { kind: "direct", src: file.source.uri }
+  if ("uri" in file) return resolveMediaUriTarget(file.uri, file.mime, options)
 
-  if ("data" in file && file.data !== undefined) return { kind: "direct", src: `data:${file.mime};base64,${file.data}` }
+  const source = file.source
 
-  const uri = "uri" in file ? file.uri : undefined
+  if (source?.type === "uri" && (source.uri.startsWith("data:") || source.uri.startsWith("blob:")))
+    return { kind: "direct", src: source.uri }
 
-  if (!uri) return UNREADABLE_ATTACHMENT_MEDIA_TARGET
-
-  return resolveMediaUriTarget(uri, file.mime, options)
+  return file.data
+    ? { kind: "direct", src: `data:${file.mime};base64,${file.data}` }
+    : UNREADABLE_ATTACHMENT_MEDIA_TARGET
 }
 
 /** An image named only by a URI, such as a tool result's file: a URL to show, or a `media:` reference to read. */

@@ -170,6 +170,15 @@ describe("transitionAttachmentMedia", () => {
     expect(viewAttachmentMedia(INITIAL_ATTACHMENT_MEDIA_STATE, peeked).src).toBe("blob:cached")
   })
 
+  test("a file mention previews the sent snapshot, never the original file URL", () => {
+    const source = { type: "uri", uri: "file:///repo/shot.png" } as const
+    expect(resolveAttachmentMediaTarget({ source, mime: "image/png", data: "AAAA" }, reader)).toEqual({
+      kind: "direct",
+      src: "data:image/png;base64,AAAA",
+    })
+    expect(resolveAttachmentMediaTarget({ ...media(hashA), source }, reader)).toEqual(targetA)
+  })
+
   test("leaving a read for a direct URL or unmounting cancels it, and nothing settles after", () => {
     const loading = transitionAttachmentMedia(INITIAL_ATTACHMENT_MEDIA_STATE, {
       type: "target.synced",

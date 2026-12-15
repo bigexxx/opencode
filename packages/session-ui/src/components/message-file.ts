@@ -2,6 +2,8 @@ import { getFilename } from "@opencode/util/path"
 import type { PromptAttachment } from "@opencode/client/promise"
 
 export function attached(file: PromptAttachment) {
+  // An image mentioned by path also carries the snapshot the model received.
+  if (file.mime.startsWith("image/")) return true
   const source = file.source
   const inline = !source || source.type === "inline" || source.uri.startsWith("data:") || source.uri.startsWith("blob:")
 
@@ -9,7 +11,7 @@ export function attached(file: PromptAttachment) {
 
   if (!file.mention) return true
 
-  return file.mime.startsWith("image/") || file.mime === "application/pdf"
+  return file.mime === "application/pdf"
 }
 
 export function deduplicateAttached<T extends PromptAttachment>(files: readonly T[]) {

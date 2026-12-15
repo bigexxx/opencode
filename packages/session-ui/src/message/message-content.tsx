@@ -4,19 +4,16 @@ import {
   createSignal,
   For,
   Index,
-  Match,
   on,
   onCleanup,
   onMount,
   Show,
-  Switch,
   untrack,
   type ComponentProps,
   type JSX,
 } from "solid-js"
 import { createMediaQuery } from "@solid-primitives/media"
 import { useData } from "../context"
-import { useDialog } from "@opencode/ui/context/dialog"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Markdown } from "../components/markdown"
 import { linkSegments } from "../components/link-segments"
@@ -32,7 +29,7 @@ import { SourcesChip } from "../sources/sources-chip"
 import { TurnMediaGallery } from "../media/turn-gallery"
 import type { TurnMediaFiles } from "../media/turn-media"
 import type { TurnSources } from "../sources/sources"
-import { ImagePreview } from "@opencode/ui/image-preview"
+import { UserImage } from "./user-image"
 import { getFilename } from "@opencode/util/path"
 import { AttachmentCard } from "./attachment-card"
 import { UserMessageQuotes } from "./user-message-quotes"
@@ -62,8 +59,6 @@ import { agentLabel } from "./agent-label"
 import { relativeAge, useNow } from "./relative-time"
 import { isInterruptedError } from "../timeline/turn-phase-machine"
 import { attached, deduplicateAttached, typeLabel } from "../components/message-file"
-import { resolveAttachmentMediaTarget } from "./attachment-media-machine"
-import { createAttachmentMedia } from "./attachment-media"
 import {
   createCompactionEntranceState,
   DISPOSED_COMPACTION_ENTRANCE_EVENT,
@@ -302,7 +297,6 @@ export function CurrentUserMessageDisplay(props: {
   onExpandedChange?: (expanded: boolean) => void
 }) {
   const data = useData()
-  const dialog = useDialog()
   const i18n = useI18n()
 
   const fold = createDisclosure({
@@ -535,7 +529,7 @@ export function CurrentUserMessageDisplay(props: {
 
   const renderAttachments = () => (
     <Show when={attachments().length > 0 || references().length > 0 || secrets().length > 0}>
-      <div data-slot="user-message-attachments">
+      <div data-slot="user-message-attachments" data-focus-scope>
         <For each={secrets()}>
           {(secret) => (
             <AttachmentCard title={secret.name}>
@@ -548,80 +542,19 @@ export function CurrentUserMessageDisplay(props: {
         </For>
         <For each={references()}>
           {(file) => (
-            <AttachmentCard title={file.name} hover={file.path}>
-              {typeLabel(file.name, file.mime, i18n.t("ui.common.file"))}
-            </AttachmentCard>
+            <Show when={!file.mime.startsWith("image/")} fallback={<UserImage file={file} />}>
+              <AttachmentCard title={file.name} hover={file.path}>
+                {typeLabel(file.name, file.mime, i18n.t("ui.common.file"))}
+              </AttachmentCard>
+            </Show>
           )}
         </For>
         <Index each={attachments()}>
           {(file) => {
-            const mediaTarget = createMemo(() =>
-              resolveAttachmentMediaTarget(file(), { peekMedia: data.peekMedia, hasReader: !!data.readMedia }),
-            )
-
-            const media = createAttachmentMedia(mediaTarget)
             const name = () => file().name ?? i18n.t("ui.message.attachment.alt")
-            const image = () => file().mime.startsWith("image/")
-
-            const width = () => {
-              const current = file()
-
-              return "width" in current ? current.width : undefined
-            }
-
-            const height = () => {
-              const current = file()
-
-              return "height" in current ? current.height : undefined
-            }
 
             return (
-              <Show
-                when={!image()}
-                fallback={
-                  <div
-                    data-slot="user-message-attachment"
-                    data-type="image"
-                    data-clickable={media.view().clickable ? "true" : undefined}
-                    data-placeholder={media.view().placeholder ? "true" : undefined}
-                    data-width={width()}
-                    data-height={height()}
-                    onClick={(event) => {
-                      const src = media.view().src
-                      const origin = event.currentTarget
-
-                      if (src) return dialog.show(() => <ImagePreview src={src} alt={name()} origin={origin} />)
-
-                      if (media.view().canRetry) media.retry()
-                    }}
-                  >
-                    <Switch>
-                      <Match when={media.view().src}>
-                        {(src) => (
-                          <img
-                            data-slot="user-message-attachment-image"
-                            src={src()}
-                            width={width()}
-                            height={height()}
-                            alt={name()}
-                          />
-                        )}
-                      </Match>
-                      <Match when={media.view().status === "failed"}>
-                        <div
-                          data-slot="user-message-attachment-icon"
-                          role="img"
-                          aria-label={i18n.t("ui.fileMedia.state.error", {
-                            kind: i18n.t("ui.fileMedia.kind.image"),
-                          })}
-                        >
-                          <Icon name="outline-photo" size="small" />
-                        </div>
-                      </Match>
-                    </Switch>
-                  </div>
-                }
-              >
+              <Show when={!file().mime.startsWith("image/")} fallback={<UserImage file={file()} />}>
                 <AttachmentCard
                   title={getFilename(name())}
                   hover={name()}

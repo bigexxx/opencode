@@ -126,6 +126,17 @@ function init(container: () => HTMLElement | undefined) {
     if (effect.type === "focus.return") {
       const ref = layer?.ref()
 
+      // The preview flies back over its thumbnail. Kobalte unhides the page in the next task's animation frame;
+      // focusing a thumbnail before then leaves it inside aria-hidden in Chromium.
+      if (
+        effect.focus?.element.hasAttribute("data-image-preview-item") &&
+        effect.focus.element.closest('[aria-hidden="true"]')
+      ) {
+        setTimeout(() => requestAnimationFrame(() => returnFocus(effect.focus, ref)))
+
+        return
+      }
+
       // A close inside a reactive update unmounts the dialog, and its focus trap, only when the update ends.
       if (ref?.contains(document.activeElement)) return queueMicrotask(() => returnFocus(effect.focus, ref))
 

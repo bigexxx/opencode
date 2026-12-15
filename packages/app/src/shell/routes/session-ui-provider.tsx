@@ -70,7 +70,14 @@ export function SessionUIProvider(
     // retried on a timer.
     const media = mediaExperiment.enabled
 
-    return (path, signal) => readLocalImage(serverSDK.api, dir, path, signal, { lookup, missingIsEmpty: media, media })
+    return (path, signal, options) =>
+      readLocalImage(
+        serverSDK.api,
+        dir,
+        path,
+        signal,
+        options?.exact ? undefined : { lookup, missingIsEmpty: media, media },
+      )
   })
 
   const href = (sessionID: string) => sessionHref(props.server, sessionID)

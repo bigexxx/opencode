@@ -4,6 +4,7 @@ import { useParams } from "@solidjs/router"
 import { createStore } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { DataProvider } from "@opencode/session-ui/context"
+import { MarkdownProvider } from "@opencode/session-ui/context/markdown"
 import { SessionUserMessage } from "@opencode/session-ui/message"
 import { TextShimmer } from "@opencode/ui/text-shimmer"
 import { CommentsProvider } from "@/composer/comments"
@@ -16,6 +17,8 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useNotification } from "@/shell/notifications/notification"
 import { ComposerPersistenceProvider } from "@/composer/persistence"
 import { useData, useServer } from "@/runtime/server/current"
+import { useServerSDK } from "@/runtime/server/client"
+import { readLocalImage } from "@/runtime/server/image"
 import { ServerConnection } from "@/runtime/server/registry"
 import { useSettingsCommand } from "@/settings/command"
 import { useSettings } from "@/settings/model"
@@ -143,6 +146,8 @@ export function TargetSessionRouteContent() {
 
 function PreparingSession(props: { sessionID: string; pending: PendingSession }) {
   const language = useLanguage()
+  const server = useServerSDK()
+  const presentation = createMemo(() => readPromptPresentation(props.pending.message.metadata))
   const providers = useProviders(() => props.pending.draft.directory)
   const settings = useSettings()
 
@@ -161,18 +166,23 @@ function PreparingSession(props: { sessionID: string; pending: PendingSession })
         <div data-component="session-preparing" class="min-h-0 flex-1 overflow-y-auto">
           <SessionIdentityHeader sessionID={props.sessionID} />
           <div class="mx-auto w-full min-w-0 px-4 pb-5 md:max-w-session md:px-6">
-            <SessionUserMessage
-              sessionID={props.sessionID}
-              message={props.pending.message}
-              fold={settings.general.foldUserMessages()}
-              comments={readPromptPresentation(props.pending.message.metadata)?.comments}
-              historicalAgent={props.pending.selection.agent}
-              historicalModel={{
-                id: props.pending.selection.model.modelID,
-                providerID: props.pending.selection.model.providerID,
-                variant: props.pending.selection.variant,
-              }}
-            />
+            <MarkdownProvider
+              readImage={(path, signal) => readLocalImage(server.api, props.pending.draft.directory, path, signal)}
+            >
+              <SessionUserMessage
+                sessionID={props.sessionID}
+                message={props.pending.message}
+                fold={settings.general.foldUserMessages()}
+                comments={presentation()?.comments}
+                references={presentation()?.attachments}
+                historicalAgent={props.pending.selection.agent}
+                historicalModel={{
+                  id: props.pending.selection.model.modelID,
+                  providerID: props.pending.selection.model.providerID,
+                  variant: props.pending.selection.variant,
+                }}
+              />
+            </MarkdownProvider>
             <div
               role="status"
               class="mt-3 flex min-h-6 items-center text-[13px] font-medium leading-[var(--line-height-compact)] text-v2-text-text-muted"

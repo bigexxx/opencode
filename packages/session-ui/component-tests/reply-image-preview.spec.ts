@@ -1,5 +1,27 @@
 import { expect, test } from "../../lab/playwright/test"
 
+test("opens sent images at actual size and steps only within the prompt", async ({ mount, page }) => {
+  const root = await mount("current-session-timeline-rows--sent-images")
+  const chart = root.getByRole("button", { name: "chart.svg" })
+  const preview = page.locator('[data-component="image-preview"]')
+  const image = preview.locator('[data-slot="image-preview-image"]')
+
+  await chart.click()
+  await expect(preview).toHaveAttribute("data-stage", "rest")
+  await expect(image).toHaveAttribute("alt", "chart.svg")
+  await preview.getByRole("button", { name: "View at 100%" }).click()
+  await expect.poll(async () => Math.round((await image.boundingBox())?.width ?? 0)).toBe(2400)
+  await preview.getByRole("button", { name: "Zoom to fit" }).click()
+  await expect(preview.getByRole("button", { name: "View at 100%" })).toBeVisible()
+  await page.keyboard.press("ArrowRight")
+  await expect(image).toHaveAttribute("alt", "previous.svg")
+  await page.keyboard.press("ArrowRight")
+  await expect(image).toHaveAttribute("alt", "previous.svg")
+  await page.keyboard.press("Escape")
+  await expect(preview).toHaveCount(0)
+  await expect(chart).toBeFocused()
+})
+
 test("steps through one agent reply's images with the arrow keys", async ({ mount, page }) => {
   await page.setViewportSize({ width: 1280, height: 860 })
   const root = await mount("current-session-timeline-rows--reply-images")

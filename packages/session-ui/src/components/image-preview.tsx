@@ -10,40 +10,45 @@ type PreviewItem = { src: string; alt?: string; origin: HTMLElement }
 
 /**
  * Opens the preview for `item.origin`, a previewable image or a tile holding one. The arrow keys step through the other
- * images of the same agent reply, in the order the page shows them.
+ * images of the same prompt or agent reply, in the order the page shows them.
  */
 export function showImagePreview(dialog: ReturnType<typeof useDialog>, item: PreviewItem) {
-  const items = replyItems(item.origin)
+  const items = previewItems(item.origin)
   const start = items.findIndex((candidate) => candidate.origin === item.origin)
 
   if (start < 0 || items.length < 2) return dialog.show(() => <ImagePreview {...item} />)
-  dialog.show(() => <ReplyImagePreview items={items} start={start} />)
+  dialog.show(() => <GalleryPreview items={items} start={start} />)
 }
 
-function ReplyImagePreview(props: { items: PreviewItem[]; start: number }) {
+function GalleryPreview(props: { items: PreviewItem[]; start: number }) {
   const [index, setIndex] = createSignal(props.start)
   const item = createMemo(() => props.items[index()])
 
-  return (
-    <ImagePreview
-      src={item().src}
-      alt={item().alt}
-      origin={item().origin}
-      onStep={(offset) => setIndex((current) => Math.min(Math.max(current + offset, 0), props.items.length - 1))}
-    />
-  )
+  const step = (offset: -1 | 1) => {
+    const delta = document.dir === "rtl" ? -offset : offset
+    setIndex((current) => Math.min(Math.max(current + delta, 0), props.items.length - 1))
+  }
+
+  return <ImagePreview src={item().src} alt={item().alt} origin={item().origin} onStep={step} />
 }
 
-// The previewable images of the agent reply holding `origin`: every assistant row of its turn. A user's own message
-// stands alone.
-function replyItems(origin: HTMLElement): PreviewItem[] {
+function previewItems(origin: HTMLElement): PreviewItem[] {
+  const prompt = origin.closest('[data-slot="user-message-attachments"]')
+
+  if (prompt) return collect(prompt.querySelectorAll<HTMLElement>(`[${ITEM}]`))
+
+  // An agent reply can span several rows of one turn.
   const row = origin.closest<HTMLElement>("[data-timeline-row][data-message-id]")
   const turn = row?.dataset.messageId
 
   if (!row || !turn || row.dataset.timelineRow === "UserMessage") return []
   const rows = `[data-timeline-row][data-message-id="${CSS.escape(turn)}"]:not([data-timeline-row="UserMessage"])`
 
-  return [...document.querySelectorAll<HTMLElement>(`${rows} [${ITEM}]`)].flatMap((element) => {
+  return collect(document.querySelectorAll<HTMLElement>(`${rows} [${ITEM}]`))
+}
+
+function collect(elements: NodeListOf<HTMLElement>): PreviewItem[] {
+  return [...elements].flatMap((element) => {
     const image = element instanceof HTMLImageElement ? element : element.querySelector("img")
     const src = image?.currentSrc || image?.getAttribute("src")
 

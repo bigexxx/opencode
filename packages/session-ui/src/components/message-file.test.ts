@@ -15,11 +15,19 @@ function file(source: PromptFileAttachment["source"], mention = false): PromptFi
 }
 
 describe("message-file", () => {
-  test("only treats data-backed files without mentions as attachments", () => {
+  test("shows attached media even when mentioned, but keeps ordinary file mentions inline", () => {
     expect(attached(file({ type: "inline" }))).toBe(true)
     expect(attached(file({ type: "uri", uri: "data:text/plain;base64,SGVsbG8=" }))).toBe(true)
     expect(attached(file({ type: "uri", uri: "blob:http://localhost/image-1" }))).toBe(true)
     expect(attached(file({ type: "uri", uri: "file:///repo/README.md" }))).toBe(false)
+    expect(
+      attached({
+        source: { type: "uri", uri: "file:///repo/shot.png" },
+        mime: "image/png",
+        data: "AAAA",
+        mention: { text: "@shot.png", start: 0, end: 9 },
+      }),
+    ).toBe(true)
     expect(attached(file({ type: "inline" }, true))).toBe(false)
     expect(
       attached({

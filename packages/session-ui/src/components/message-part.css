@@ -35,9 +35,14 @@
     background: var(--v2-background-bg-layer-02);
     border: 0.5px solid var(--v2-border-border-base);
     cursor: default;
-    transition:
-      border-color 0.15s ease,
-      opacity 0.3s ease;
+    transition: border-color 0.15s ease;
+
+    /* The dialog returns focus while the image is still flying back to this button. */
+    &[data-image-preview-origin] {
+      visibility: visible;
+      opacity: 0;
+      pointer-events: none;
+    }
 
     &:hover {
       border-color: var(--v2-border-border-strong);
@@ -51,7 +56,14 @@
       position: relative;
       height: 88px;
       aspect-ratio: 3 / 2;
+      padding: 0;
       border: none;
+      object-fit: contain;
+
+      &:only-child {
+        height: 160px;
+        max-width: 100%;
+      }
 
       /* inset box-shadows do not paint over <img> content, so the hairline is an overlay */
       &::after {
@@ -74,7 +86,7 @@
   [data-slot="user-message-attachment-image"] {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
   }
 
   [data-slot="user-message-attachment-icon"] {

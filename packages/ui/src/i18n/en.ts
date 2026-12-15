@@ -301,6 +301,7 @@ const source = {
   "ui.imagePreview.zoomIn": "Zoom in",
   "ui.imagePreview.zoomOut": "Zoom out",
   "ui.imagePreview.zoomToFit": "Zoom to fit",
+  "ui.imagePreview.actualSize": "View at 100%",
   "ui.diagramPreview.label": "Diagram",
   "ui.diagramPreview.open": "Maximize diagram",
   "ui.scrollView.ariaLabel": "scrollable content",

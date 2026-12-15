@@ -8,6 +8,7 @@ import { createEffect, createMemo, For, onCleanup, onMount } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { createStore } from "solid-js/store"
 import type { SessionDocument } from "../document"
+import { MarkdownProvider } from "../context/markdown"
 import { SessionTimeline } from "./session-timeline"
 import { CommentCard, commentCardTarget } from "../message/comment-card"
 import type { ReasoningMode } from "./projection"
@@ -899,10 +900,66 @@ const MediaAttachmentRetry = {
   },
 }
 
-const replyImage = (label: string, fill: string) =>
-  `data:image/svg+xml,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400"><rect width="640" height="400" fill="${fill}"/><text x="320" y="230" font-family="sans-serif" font-size="96" text-anchor="middle" fill="#fff">${label}</text></svg>`,
-  )}`
+const layoutSvg = (label: string, fill: string, width = 640, height = 400) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 640 400"><rect width="640" height="400" fill="${fill}"/><text x="320" y="230" font-family="sans-serif" font-size="96" text-anchor="middle" fill="#fff">${label}</text></svg>`
+
+const replyImage = (label: string, fill: string) => `data:image/svg+xml,${encodeURIComponent(layoutSvg(label, fill))}`
+
+export const SentImages = {
+  render: () => (
+    <MarkdownProvider
+      readImage={async (path) =>
+        path === "/uploads/chart.svg"
+          ? new Blob([layoutSvg("Chart", "#8a3ffc", 2400, 1500)], { type: "image/svg+xml" })
+          : undefined
+      }
+    >
+      <CurrentSessionTimelineLab
+        title="Sent images"
+        description="A path attachment and a file snapshot in the same prompt, followed by an image-only prompt."
+        presentation={{
+          msg_chart: { references: [{ name: "chart.svg", path: "/uploads/chart.svg", mime: "image/svg+xml" }] },
+        }}
+        document={{
+          ...thinkingDocument,
+          status: { type: "idle" },
+          messages: [
+            {
+              type: "user",
+              id: "msg_chart",
+              text: "Compare with @previous.svg",
+              files: [
+                {
+                  name: "previous.svg",
+                  source: { type: "uri", uri: "file:///repo/previous.svg" },
+                  mime: "image/svg+xml",
+                  data: btoa(layoutSvg("Previous", "#198038")),
+                  mention: { text: "@previous.svg", start: 13, end: 26 },
+                },
+              ],
+              time: { created: LAB_TIME },
+            },
+            {
+              type: "user",
+              id: "msg_next",
+              text: "",
+              files: [
+                {
+                  name: "next.svg",
+                  mime: "image/svg+xml",
+                  source: { type: "inline" },
+                  data: btoa(layoutSvg("Next", "#0f62fe")),
+                },
+              ],
+              time: { created: LAB_TIME + 1_000 },
+            },
+          ],
+        }}
+        width="620px"
+      />
+    </MarkdownProvider>
+  ),
+}
 
 /**
  * An agent reply with images across two of its messages, then a later reply with its own: the arrow keys step through

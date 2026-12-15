@@ -335,6 +335,9 @@ export function ImagePreview(props: ImagePreviewProps) {
     ease(zoomAt(target, target.scale * factor, CENTER, bounds))
   }
 
+  const actualSize = () => !props.video && !shown.zoomed && shown.level < 100
+  const zoomLabel = () => (actualSize() ? i18n.t("ui.imagePreview.actualSize") : i18n.t("ui.imagePreview.zoomToFit"))
+
   // Kobalte keeps the content mounted while an exit animation runs; the dialog stack waits for the flight too.
   layer?.setExitDuration(EXIT_DURATION_MS)
 
@@ -737,10 +740,11 @@ export function ImagePreview(props: ImagePreviewProps) {
       <Kobalte.Content
         ref={content}
         data-slot="image-preview-content"
+        aria-label={props.alt ?? i18n.t("ui.imagePreview.alt")}
         onOpenAutoFocus={(event) => {
           // Open with focus on Close, as before, rather than on the zoom controls that precede it.
           event.preventDefault()
-          close?.focus()
+          close?.focus({ preventScroll: true })
         }}
         onEscapeKeyDown={(event) => {
           if (scaleSpring.target <= 1) return
@@ -814,9 +818,9 @@ export function ImagePreview(props: ImagePreviewProps) {
             data-slot="image-preview-zoom-level"
             variant="ghost-muted"
             size="small"
-            aria-label={i18n.t("ui.imagePreview.zoomToFit")}
-            title={i18n.t("ui.imagePreview.zoomToFit")}
-            onClick={() => ease(FIT_VIEW)}
+            aria-label={zoomLabel()}
+            title={zoomLabel()}
+            onClick={() => ease(actualSize() ? zoomAt(FIT_VIEW, 1 / fitRatio, CENTER, bounds) : FIT_VIEW)}
           >
             {percent().format(shown.level / 100)}
           </Button>
