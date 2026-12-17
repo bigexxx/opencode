@@ -18,7 +18,7 @@ use net_trust::sidecar::{
 use rune::time::Instant;
 use serde_json::Value;
 
-use crate::installer::{Distrust, ENGINE_REVISION, Fault, Version};
+use crate::installer::{Distrust, Fault, UPSTREAM_REVISION, Version};
 
 /// Maximum accepted archive byte size (512 MiB).
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
@@ -291,7 +291,7 @@ pub(crate) fn latest() -> Result<Release, Fault> {
                 if current_revoked && version.accepted() {
                     return Err(Fault::Untrusted(Distrust::Rule));
                 }
-                return Err(Fault::Incompatible { expected: ENGINE_REVISION, served: version });
+                return Err(Fault::Incompatible { expected: UPSTREAM_REVISION, served: version });
             }
             match parse_release(metadata, version, &final_url, &trust) {
                 Ok(release) => Ok(release),
@@ -310,7 +310,7 @@ pub(crate) fn latest() -> Result<Release, Fault> {
                 {
                     return Ok(compatible);
                 }
-                return Err(Fault::Incompatible { expected: ENGINE_REVISION, served: version });
+                return Err(Fault::Incompatible { expected: UPSTREAM_REVISION, served: version });
             }
             parse_release(release, version, &final_url, &trust)
         }
