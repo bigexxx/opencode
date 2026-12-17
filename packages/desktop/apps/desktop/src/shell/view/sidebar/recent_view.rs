@@ -526,7 +526,11 @@ pub fn open_menu(s: &mut App, trigger_key: String, tx: &mut Tx) {
         let Some(id) = picked else { return };
         match id {
             "reset" => update(s, |v| *v = RecentView::default()),
-            "view-all" => s.open_session_search(tx),
+            "view-all" => {
+                if s.route != crate::Route::Home || s.settings_open() {
+                    s.go_home(tx);
+                }
+            }
             "show:metadata" => update(s, |v| v.metadata = !v.metadata),
             "show:empty" => update(s, |v| v.empty_groups = !v.empty_groups),
             _ => {

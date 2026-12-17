@@ -1,6 +1,6 @@
 //! ⌘[ and ⌘] go back and forward through where you've been: Desktop's titlebar history
 //! (`shell/titlebar/history.ts`). Every move to another page is an entry (a session, a subagent,
-//! a new draft, Settings); a new move drops what was ahead. Back and forward open the
+//! Home, a new draft, Settings); a new move drops what was ahead. Back and forward open the
 //! entry at once, with no animation. Closing a tab or deleting a session drops its entries.
 //! Settings is one entry whose page follows the page shown (Desktop navigates between its pages
 //! with `replace`), so going back into Settings reopens the page it was left on.
@@ -78,14 +78,18 @@ impl History {
         matches!(self.cursor, Cursor::Idle(i) if self.stack.get(i).is_some_and(|cur| cur.route == *route && cur.settings == *settings))
     }
 
-    /// Where the app is now.
+    /// Where the app is now. The first call starts the stack with Home behind it.
     fn observe(&mut self, now: Place) {
         if let Cursor::Traversing { source, target } = self.cursor {
             self.cursor = Cursor::Idle(if self.stack[target].same(&now) { target } else { source });
         }
         if self.stack.is_empty() {
+            let home = Place { route: Route::Home, settings: None };
+            if now != home {
+                self.stack.push(home);
+            }
             self.stack.push(now);
-            self.cursor = Cursor::Idle(0);
+            self.cursor = Cursor::Idle(self.stack.len() - 1);
             return;
         }
         let index = self.index();
@@ -155,9 +159,6 @@ pub fn bracket(ev: &KeyEvent, tx: &Tx) -> Option<bool> {
 impl App {
     /// Notes where the app is, so a move made since the last look joins the history.
     pub fn sync_history(&mut self) {
-        if *self.route == Route::Home {
-            return;
-        }
         let page = self.settings_open().then(|| self.kernel.slots.get(&crate::settings::SETTINGS_PAGES).page.clone());
         // Every poll comes here: the history is written only when the app moved.
         if !self.nav.holds(&self.route, &page) && (self.opening.is_none() || matches!(self.nav.cursor, Cursor::Idle(_))) {
@@ -169,12 +170,9 @@ impl App {
     /// Opens the entry before (or after) this one. False when there's nowhere to go.
     pub fn navigate(&mut self, forward: bool, tx: &mut Tx) -> bool {
         self.sync_history();
-        let dest = if self.settings_open() && self.project_navigation() {
-            self.restore_project_tab().map(|tab| Place { route: tab.route(), settings: None })
-        } else {
-            None
-        };
+        let dest = (self.settings_open() && self.project_navigation()).then(|| Place { route: self.restore_project_tab().map_or(Route::Home, |tab| tab.route()), settings: None });
         let Some(to) = self.nav.step(if forward { Event::Forward } else { Event::Back(dest) }) else { return false };
+        let keep_home = tx.focused() == Some("home");
         tx.instant();
         self.cancel_open(tx);
         self.close_picker(false);
@@ -194,6 +192,11 @@ impl App {
             (None, false) => {}
         }
         session_view::jump::settle(self, tx);
+        // The persistent titlebar trigger didn't leave when the route changed.
+        if keep_home {
+            self.composer.focused = false;
+            tx.focus("home", tx.focus_visible());
+        }
         true
     }
 

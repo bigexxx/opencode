@@ -261,7 +261,7 @@ impl App {
         }
     }
 
-    /// Drop the opening session and let the shell resolve the next tab.
+    /// Back to Home, dropping a session that was still opening.
     pub(crate) fn go_home(&mut self, tx: &mut Tx) {
         self.clear_header_launch();
         let arrived = self.route != Route::Home;
@@ -271,6 +271,10 @@ impl App {
         self.close_settings();
         *self.opening = None;
         *self.route = Route::Home;
+        // Consolidated navigation has no search dialog, so Home's search field starts focused (#64668).
+        if arrived && self.settings.navigation_prototype() {
+            self.focus_home_search(tx);
+        }
         tx.settle();
     }
 
