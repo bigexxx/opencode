@@ -185,6 +185,10 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
                 .map(|p| p.meta)
         })
         .unwrap_or_else(|| Rc::new(ToolbarModelMeta::resolve(s)));
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(monitor) = crate::dictation::monitor(s, p) {
+        return vec![monitor];
+    }
     let has_queue = queues
         && !editing_ready
         && matches!(
@@ -213,6 +217,8 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
     vec![rune::region_with(key.clone(), inputs, || {
         row()
             .key(key)
+            // The recording meter occupies this same space. Swap the rows in one frame.
+            .transition(rune::Transition::none())
             .grow(1.0)
             .shrink()
             .min_w(0.0)

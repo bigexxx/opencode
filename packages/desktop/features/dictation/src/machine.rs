@@ -6,6 +6,7 @@ use std::sync::mpsc::Sender;
 use hex_client::{Cmd, Heard, Presence, Problem};
 use rune::machine::Attempt;
 
+use crate::meter::Meter;
 use crate::watch::Backend;
 use crate::{Dictation, DictationTarget, ERROR_TIMEOUT, FINISH_LIMIT, HOLD, HoldKey, PREPARING_AFTER, SubmitKind};
 
@@ -30,7 +31,7 @@ pub(crate) enum Phase {
     Starting { rec: Rec, slow: bool, hold: Option<Hold> },
     /// Hex is listening; `heard` is the words so far, when its model sends them. `hold`: when
     /// the shortcut that started it went down and which key started it, while still held.
-    Listening { rec: Rec, heard: Option<Words>, hold: Option<Hold> },
+    Listening { rec: Rec, heard: Option<Words>, hold: Option<Hold>, meter: Option<Box<Meter>> },
     /// Stopped at `stopped`; the words are coming, and go out with a send when Send or ⏎ (`Some`)
     /// finished it. The words so far stay until they land.
     Finishing { rec: Rec, heard: Option<Words>, stopped: f64, send: Option<SubmitKind> },
@@ -185,7 +186,7 @@ pub(crate) fn step(d: &mut Dictation, event: Event) -> (bool, Option<Effect>) {
             };
             let hold = hold.map(|key| Hold { at: now, key });
             d.phase = if fake && d.prepare <= 0.0 {
-                Phase::Listening { rec, heard: None, hold }
+                Phase::Listening { rec, heard: None, hold, meter: Some(Meter::new(now)) }
             } else {
                 Phase::Starting { rec, slow: false, hold }
             };
@@ -197,13 +198,13 @@ pub(crate) fn step(d: &mut Dictation, event: Event) -> (bool, Option<Effect>) {
         (Phase::Listening { rec, heard, .. }, Event::Submit { now, kind }) => finish(d, rec, heard, now, Some(kind)),
         // A hold past `HOLD` was push-to-talk, so the recording finishes as the key comes up.
         (Phase::Starting { rec, hold: Some(Hold { at, .. }), .. }, Event::Release { now }) if now - at >= HOLD => finish(d, rec, None, now, None),
-        (Phase::Listening { rec, heard, hold: Some(Hold { at, .. }) }, Event::Release { now }) if now - at >= HOLD => finish(d, rec, heard, now, None),
+        (Phase::Listening { rec, heard, hold: Some(Hold { at, .. }), .. }, Event::Release { now }) if now - at >= HOLD => finish(d, rec, heard, now, None),
         (Phase::Starting { rec, slow, hold: Some(_) }, Event::Release { .. }) => {
             d.phase = Phase::Starting { rec, slow, hold: None };
             (true, None)
         }
-        (Phase::Listening { rec, heard, hold: Some(_) }, Event::Release { .. }) => {
-            d.phase = Phase::Listening { rec, heard, hold: None };
+        (Phase::Listening { rec, heard, hold: Some(_), meter }, Event::Release { .. }) => {
+            d.phase = Phase::Listening { rec, heard, hold: None, meter };
             (true, None)
         }
         // Return after a mic stop or hold release upgrades it to a send. Keep the first
@@ -313,9 +314,15 @@ fn d_attempt(phase: &Phase) -> Option<Attempt> {
 /// One thing the recording's thread heard, moving the phase on.
 fn hear(d: &mut Dictation, phase: Phase, h: Heard, now: f64) -> (bool, Option<Effect>) {
     d.phase = match (phase, h) {
-        (Phase::Starting { rec, hold, .. }, Heard::Ready) => Phase::Listening { rec, heard: None, hold },
-        (Phase::Listening { rec, hold, .. }, Heard::Partial { stable, tentative }) => {
-            Phase::Listening { heard: rec.partial(stable, tentative), rec, hold }
+        (Phase::Starting { rec, hold, .. }, Heard::Ready) => {
+            let meter = matches!(d.backend.get(), Some(Backend::Server | Backend::Fake)).then(|| Meter::new(now));
+            Phase::Listening { rec, heard: None, hold, meter }
+        }
+        (Phase::Listening { rec, heard, .. }, Heard::Stopped) => {
+            Phase::Finishing { rec, heard, stopped: now, send: None }
+        }
+        (Phase::Listening { rec, hold, meter, .. }, Heard::Partial { stable, tentative }) => {
+            Phase::Listening { heard: rec.partial(stable, tentative), rec, hold, meter }
         }
         (Phase::Finishing { rec, stopped, send, .. }, Heard::Partial { stable, tentative }) => {
             Phase::Finishing { heard: rec.partial(stable, tentative), rec, stopped, send }

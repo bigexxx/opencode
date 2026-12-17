@@ -37,12 +37,16 @@ pub enum Cmd {
     Cancel,
 }
 
-/// What a dictation heard, in order: `Ready`, any `Partial`s, then `Words` or `Failed`. A
+/// What a dictation heard, in order: `Ready`, live updates, then `Words` or `Failed`. A
 /// cancelled one ends with nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
     /// Hex is listening.
     Ready,
+    /// Frequency bands from a locally captured microphone, low to high.
+    Spectrum([u8; 24]),
+    /// The microphone reached its recording limit and transcription has started.
+    Stopped,
     /// The words so far while it listens: `stable` won't change, `tentative` may.
     Partial { stable: String, tentative: String },
     /// The finished transcript.

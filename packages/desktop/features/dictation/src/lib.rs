@@ -26,6 +26,7 @@
 
 mod delivery;
 mod machine;
+mod meter;
 mod view;
 mod watch;
 
@@ -42,6 +43,7 @@ use rune::machine::{Attempt, Seq};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, PhysicalKeyCode, TextEdit, Tx, WakeKey, Waker};
 
 use machine::{Effect, Event, Phase, Rec, step};
+pub use meter::{monitor, spectrum};
 pub use view::{preview, status, toolbar};
 use watch::Backend;
 
@@ -338,7 +340,7 @@ impl Dictation {
     }
 
     /// Enqueues fake `Heard` events for the current recording attempt (for storybook demos).
-    pub fn push_fake_heard(&mut self, items: impl IntoIterator<Item = Heard>) {
+    pub fn push_fake_heard(&self, items: impl IntoIterator<Item = Heard>) {
         let attempt = self.seq.current();
         self.heard.lock().unwrap_or_else(|e| e.into_inner()).extend(items.into_iter().map(|h| (attempt, h)));
     }
@@ -462,7 +464,17 @@ fn run(host: &mut dyn DictationHost, event: Event) -> bool {
                 let wakes = waker.get().is_some();
                 std::thread::spawn(move || {
                     record(&rx, &mut |h| {
-                        heard.lock().unwrap_or_else(|e| e.into_inner()).push((attempt, h));
+                        let mut queue = heard.lock().unwrap_or_else(|e| e.into_inner());
+                        // Keep only the newest frame if the window didn't paint between samples.
+                        if let Heard::Spectrum(levels) = h
+                            && let Some((id, Heard::Spectrum(last))) = queue.last_mut()
+                            && *id == attempt
+                        {
+                            *last = levels;
+                            return;
+                        }
+                        queue.push((attempt, h));
+                        drop(queue);
                         if let Some(wake) = waker.get() {
                             wake();
                         }
@@ -624,8 +636,11 @@ fn next_wake(d: &Dictation, now: f64) -> Option<f64> {
             }
             next.min(rec.covered_until.unwrap_or(f64::INFINITY))
         }
-        Phase::Listening { rec, .. } => {
-            let next = if rec.wakes() { f64::INFINITY } else { now + 0.1 };
+        Phase::Listening { rec, meter, .. } => {
+            let mut next = if rec.wakes() { f64::INFINITY } else { now + 0.1 };
+            if let Some(meter) = meter {
+                next = next.min(meter.next_second());
+            }
             next.min(rec.covered_until.unwrap_or(f64::INFINITY))
         }
         Phase::Finishing { rec, stopped, .. } => {
@@ -746,7 +761,16 @@ fn poll_recording(host: &mut dyn DictationHost, now: f64) -> bool {
         changed |= run(host, Event::Tick { now, heard_empty: heard.is_empty() });
     }
     for h in heard {
+        if let Heard::Spectrum(levels) = h {
+            if let Phase::Listening { meter: Some(meter), .. } = &host.dictation().phase {
+                meter.update(levels);
+            }
+            continue;
+        }
         changed |= run(host, Event::Heard { attempt, heard: h, now });
+    }
+    if let Phase::Listening { meter: Some(meter), .. } = &host.dictation().phase {
+        meter.tick(now);
     }
     changed
 }

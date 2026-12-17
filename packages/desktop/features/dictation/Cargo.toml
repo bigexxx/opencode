@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 harness-log = { path = "../../crates/harness-log" }
 hex-client = { path = "../../crates/hex-client" }
+microfft = { version = "0.6", default-features = false, features = ["size-1024"] }
 notify = "8"
 opencode-i18n = { path = "../../crates/opencode-i18n" }
 opencode-kernel = { path = "../../crates/opencode-kernel" }

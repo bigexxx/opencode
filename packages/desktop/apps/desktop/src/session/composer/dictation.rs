@@ -254,6 +254,7 @@ impl DictationHost for App {
         };
         let server = server.clone();
         let session = self.active_session_id().map(str::to_owned);
+        let interval = Duration::from_millis(if opencode_kernel::AppEnv::reduced_motion(self) { 250 } else { 60 });
         Box::new(move |commands, emit| {
             let mic = match DictationMic::open() {
                 Ok(mic) => mic,
@@ -261,11 +262,18 @@ impl DictationHost for App {
             };
             emit(Heard::Ready);
             loop {
-                match commands.recv_timeout(Duration::from_millis(100)) {
+                match commands.recv_timeout(interval) {
                     Ok(Cmd::Cancel) | Err(RecvTimeoutError::Disconnected) => return,
                     Ok(Cmd::Stop) => break,
-                    Err(RecvTimeoutError::Timeout) if mic.ended() => break,
-                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Timeout) if mic.ended() => {
+                        emit(Heard::Stopped);
+                        break;
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        let mut samples = [0; 1024];
+                        mic.latest_samples(&mut samples);
+                        emit(Heard::Spectrum(spectrum(&samples)));
+                    }
                 }
             }
             let result = mic.finish().and_then(|wav| server.dictate_wav(&wav, session.as_deref()).map_err(|e| e.to_string()));
@@ -418,6 +426,16 @@ mod stories {
         *s.kernel.slots.get_mut(&super::DICTATION) = Dictation::fake();
         *s.composer = rune::TextEdit::new("Looks right. Before you merge,");
         start(s, tx);
+        // Exercise the same spectrum display without opening a microphone in the playground.
+        for frame in 1..26 {
+            tx.after(frame as f64 * 0.06, move |s, _| {
+                let samples = std::array::from_fn(|i| {
+                    let phase = std::f32::consts::TAU * i as f32 * (120 + frame * 4) as f32 / 16_000.0;
+                    (4000.0 * phase.sin() + 1800.0 * (phase * 3.0).sin() + 800.0 * (phase * 8.0).sin()) as i16
+                });
+                s.kernel.slots.get(&super::DICTATION).push_fake_heard([Heard::Spectrum(super::spectrum(&samples))]);
+            });
+        }
         tx.after(1.6, |s, tx| {
             tx.instant();
             stop(s);

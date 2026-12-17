@@ -48,6 +48,15 @@ impl DictationMic {
         self.0.is_ended()
     }
 
+    /// Copy only the newest mono PCM window. Analysis runs after releasing the capture lock.
+    pub fn latest_samples(&self, out: &mut [i16]) {
+        let samples = self.0.samples.lock().unwrap_or_else(|e| e.into_inner());
+        let tail = &samples[samples.len().saturating_sub(out.len())..];
+        let (padding, data) = out.split_at_mut(out.len() - tail.len());
+        padding.fill(0);
+        data.copy_from_slice(tail);
+    }
+
     pub fn finish(self) -> Result<Vec<u8>, String> {
         let samples = self.0.take_samples();
         if samples.is_empty() {
