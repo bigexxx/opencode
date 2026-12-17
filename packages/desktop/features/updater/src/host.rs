@@ -203,7 +203,7 @@ fn decide_now(rooted: bool, harness_writes: bool) -> Decision {
 }
 
 pub fn is_suppressed() -> bool {
-    !start_decision().allowed()
+    option_env!("OPENCODE_DESKTOP_NO_UPDATER") == Some("1") || !start_decision().allowed()
 }
 
 pub(crate) fn disabled_view() -> StateView {
@@ -235,7 +235,7 @@ pub fn poll_owed(s: &mut dyn UpdaterHost) {
     let Some(holds_profile) = opencode_storage::holds_profile() else {
         return;
     };
-    let allowed = start_decision().allowed();
+    let allowed = !is_suppressed();
     if matches!(
         step(
             &mut s.updater_mut().state,
@@ -251,10 +251,9 @@ pub fn poll_owed(s: &mut dyn UpdaterHost) {
 }
 
 pub fn start_if_packaged(s: &mut dyn UpdaterHost) {
-    let decision = start_decision();
-    let allowed = decision.allowed();
+    let allowed = !is_suppressed();
     if !allowed {
-        log_suppressed_once(decision);
+        log_suppressed_once(start_decision());
         return;
     }
     if matches!(s.updater().state, Lifecycle::Running { .. }) {
