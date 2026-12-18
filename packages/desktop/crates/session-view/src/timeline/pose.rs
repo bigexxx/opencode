@@ -232,14 +232,8 @@ pub(crate) fn has_sticky_disclosure<S: TimelineHost>(s: &S, id: &str) -> bool {
     let edit_open = detail.expanded(Category::Edit);
     let expanded = s.expanded();
     let any_shutting = expanded.any_shutting_matching(|_| true);
-    // Early exit without touching the transcript/projection: O(1) when `none_touched()`, and
-    // bounded by touched disclosures (rather than all timeline rows) when all touched keys are shut.
-    if !thinking_open
-        && !edit_open
-        && (expanded.none_touched() || (!any_shutting && expanded.iter().next().is_none()))
-    {
-        return false;
-    }
+    // Untouched tool groups also own sticky headers. Use the projection cache
+    // below even when the reader has never toggled a disclosure.
     let defaults = u8::from(thinking_open) | (u8::from(edit_open) << 1);
     s.with_transcript(id, |t| {
         let specs = super::rows(s, t);
@@ -272,7 +266,7 @@ pub(crate) fn has_sticky_disclosure<S: TimelineHost>(s: &S, id: &str) -> bool {
             RowContent::Turn { start, detail: tr, .. } => match &tr.kind {
                 TurnRowKind::Group { fold, .. } => {
                     let key = fold.as_deref().unwrap_or(&r.key);
-                    is_sticky_open_or_shutting(expanded, key, key.starts_with("r-") && thinking_open)
+                    is_sticky_open_or_shutting(expanded, key, Disclosures::group_default(key) || key.starts_with("r-") && thinking_open)
                 }
                 TurnRowKind::Fallback { fold } => {
                     if let Some(key) = fold.as_deref() {
@@ -287,7 +281,7 @@ pub(crate) fn has_sticky_disclosure<S: TimelineHost>(s: &S, id: &str) -> bool {
                         is_sticky_open_or_shutting(
                             expanded,
                             &r.key,
-                            r.key.starts_with("r-") && thinking_open,
+                            Disclosures::group_default(&r.key) || r.key.starts_with("r-") && thinking_open,
                         ) || (has_any_file_subkey
                             && r.key
                                 .strip_prefix("p-")

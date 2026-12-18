@@ -373,11 +373,7 @@ fn group_entries<'a, S: TimelineHost>(
     }
     if items.is_empty() {
         // Nothing changed yet: the first tool's title alone, its file count to come.
-        let title = match first.name {
-            "edit" | "multiedit" => opencode_i18n::t!("ui.messagePart.title.edit"),
-            "write" => opencode_i18n::t!("ui.messagePart.title.write"),
-            _ => opencode_i18n::t!("ui.tool.patch"),
-        };
+        let title = opencode_i18n::t!("ui.tool.activity.changeFiles");
         let pending = calls.iter().find(|c| super::busy(c.status, cx.live)).unwrap_or(first);
         let d = Display::of(s, cx, pending, false);
         return still(trigger(s, p, cx, first, d, Trigger { title: title.into(), ..Default::default() }, Press::None, None));

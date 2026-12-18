@@ -6,6 +6,7 @@
 //! [`memo`] rebuilds only when the call, its open parts or its appearance changes.
 
 mod chrome;
+pub(crate) mod description;
 pub use chrome::files_count;
 pub(crate) use chrome::{byte_lru_cache, byte_lru_cache_bytes, byte_lru_rest_trim, fifo_cache};
 pub mod codemode;
@@ -284,12 +285,8 @@ pub fn shows_body_with<S: TimelineHost>(s: &S, cx: Ctx, c: &Call, after_changes:
             Display::of(s, cx, c, opens).open()
         }
         name if media::media_tool(name).is_some() => media::shows_body(s, cx, c),
-        name if crate::turns::codemode::split_tool_namespace(name).is_some() => {
-            let sum = c.summary();
-            let opens = codemode::mcp_expandable(s, cx.session, sum, name, sum.repeat_count());
-            Display::of(s, cx, c, opens).open()
-        }
-        _ => false,
+        "read" | "list" | "grep" | "glob" | "skill" | "webfetch" => false,
+        _ => Display::of(s, cx, c, true).open(),
     }
 }
 
@@ -352,10 +349,7 @@ pub(crate) fn view_in<S: TimelineHost>(
             "websearch" => lists::websearch(s, p, cx, c),
             "skill" => lists::skill_group(s, p, cx, &[*c]),
             name if media::media_tool(name).is_some() => media::tool(s, p, cx, c),
-            name if crate::turns::codemode::split_tool_namespace(name).is_some() => {
-                codemode::mcp_tool(s, p, cx, c)
-            }
-            _ => lists::generic(s, p, cx, c),
+            _ => codemode::mcp_tool(s, p, cx, c),
         }
     };
     cached_with(

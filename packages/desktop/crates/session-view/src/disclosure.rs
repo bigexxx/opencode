@@ -174,8 +174,15 @@ impl Disclosures {
         self.0.get(&owned).cloned()
     }
 
-    /// Whether the reader opened `key`.
-    pub fn contains(&self, key: &str) -> bool { self.0.get(key).is_some_and(Disclosure::open) }
+    /// Outer tool groups start open. Standalone events and nested work rows
+    /// have their own disclosure, even when their key starts with the group id.
+    pub(crate) fn group_default(key: &str) -> bool {
+        key.starts_with("c-") && !key.starts_with("c-ev-") && !key.contains(":events:")
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.get(key).map_or_else(|| Self::group_default(key), Disclosure::open)
+    }
 
     /// Frozen slice `(skip, end)` mounted while `key` is rising (or reversing shut from) its tail.
     pub fn opening_tail_range(&self, key: &str) -> Option<(usize, usize)> {
@@ -407,7 +414,7 @@ fn apply_effects<S: TimelineHost>(s: &mut S, mut tx: Option<&mut Tx>, now: Optio
 pub fn toggle_expanded<S: TimelineHost>(s: &mut S, key: &str) -> bool {
     let opening = !s.expanded().contains(key);
     let sid = s.active_session_id().map(str::to_owned);
-    let fx = s.expanded_mut().step_for(sid.as_deref(), key, if opening { Event::Open } else { Event::Forget });
+    let fx = s.expanded_mut().step_for(sid.as_deref(), key, if opening { Event::Open } else { Event::Shut { default_open: Disclosures::group_default(key) } });
     apply_effects(s, None, None, fx);
     s.expanded().set_fold_mask(key, !opening, false);
     opening
@@ -681,7 +688,7 @@ fn fold_to<S: TimelineHost>(s: &mut S, key: &str, opening: bool, default_open: b
 /// is now open. Shutting keeps what showed mounted until `poll` drops it (#460).
 pub fn flip_fold<S: TimelineHost>(s: &mut S, key: &str) -> bool {
     let opening = !s.expanded().contains(key);
-    fold_to(s, key, opening, false)
+    fold_to(s, key, opening, Disclosures::group_default(key))
 }
 
 /// Flips `key` on the fold's spring unless reduced motion / Instant is set, or closing a

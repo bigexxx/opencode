@@ -76,7 +76,7 @@ fn build_turn_unmemoized_inner(
             let expanded = (hooks.expanded)();
             let mounted = expanded.contains(&spec.key)
                 || matches!(expanded.get(&spec.key), Some(Disclosure::Shutting { .. }));
-            if fold.is_none()
+            if mounted && fold.is_none()
                 && let Some(last) = group.last()
                 && let Some(plan) =
                     (hooks.resolve_plan)(group, live, flat_exec && *after_changes, mounted)

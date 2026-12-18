@@ -49,7 +49,7 @@ pub fn read<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let d = Display::of(s, cx, c, false);
     let sum = c.summary();
     let t = Trigger {
-        title: opencode_i18n::t!("ui.tool.read").into(),
+        title: opencode_i18n::t!("ui.tool.activity.readFile").into(),
         subtitle: sum.input.path().map(|x| file_name(x).to_owned()),
         args: read_args_summary(sum),
         ..Default::default()
@@ -84,12 +84,16 @@ fn format_read_group_list(p: &Pal, calls: &[Call]) -> (String, Vec<Span>, f32) {
             args.push(Span::new(at, list.len()).color(p.muted));
         }
     }
-    let title_w = rune::text::measure(opencode_i18n::t!("ui.tool.read"), &[], UI, None).0;
+    let title_w = rune::text::measure(read_label(calls), &[], UI, None).0;
     let needed_base = title_w + 8.0 + rune::text::measure(&list, &[], UI, None).0;
     (list, args, needed_base)
 }
 
 #[inline(never)]
+fn read_label(calls: &[Call]) -> &'static str {
+    if calls.len() == 1 { opencode_i18n::t!("ui.tool.activity.readFile") } else { opencode_i18n::t!("ui.tool.activity.readFiles") }
+}
+
 fn read_group_row_face(p: &Pal, first_id: &str, title: El, list: String, args: Vec<Span>, flags: [bool; 2]) -> El {
     let [open, long] = flags;
     let words = text(list).key("subtitle").font(if open { UI.lh(20.0) } else { UI }).color(p.text).spans(args);
@@ -127,13 +131,15 @@ pub(crate) fn read_group_in<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[C
     let (list, args, needed_base) = format_read_group_list(p, calls);
     let code_act = shared_execute_code_action(s, p, cx.session, calls);
     let action_w = if code_act.is_some() { 26.0 } else { 0.0 };
-    let pending = calls.iter().any(|c| busy(c.status, cx.live));
+    let current = calls.iter().find(|c| busy(c.status, cx.live)).unwrap_or(first);
+    let phase = super::chrome::phase(current, cx.live);
+    let status = super::description::status(phase);
     // Only show the disclosure if the words would clip without its arrow.
-    let long = column_below(s, cx.session, inset + needed_base + action_w);
+    let long = column_below(s, cx.session, inset + needed_base + action_w + crate::activity::tag_width(status) + 8.0);
     let k = super::key(first.id);
     let open = long && s.expanded().contains(&k);
-    let title = if pending { crate::working::shimmer(s, p, opencode_i18n::t!("ui.tool.read"), UI).key("title") } else { text(opencode_i18n::t!("ui.tool.read")).key("title").font(UI).color(p.muted) };
-    let mut r = read_group_row_face(p, first.id, title, list, args, [open, long]);
+    let title = super::title(s, p, read_label(calls), UI, Display::of(s, cx, current, false));
+    let mut r = read_group_row_face(p, first.id, title, list, args, [open, long]).child(super::description::badge(p, phase));
     if long {
         r = r.on_press(crate::disclosure::toggle::<S>(k, format!("tool-{}", first.id)));
     }
@@ -156,20 +162,20 @@ pub fn search<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let d = Display::of(s, cx, c, false);
     let sum = c.summary();
     let (title, count) = match c.name {
-        "list" => (opencode_i18n::t!("ui.tool.list"), None),
-        "glob" => (opencode_i18n::t!("ui.tool.glob"), sum.meta_count()),
-        _ => (opencode_i18n::t!("ui.tool.grep"), sum.meta_matches()),
+        "list" => (opencode_i18n::t!("ui.tool.activity.listFiles"), None),
+        "glob" => (opencode_i18n::t!("ui.tool.activity.findFiles"), sum.meta_count()),
+        _ => (opencode_i18n::t!("ui.tool.activity.searchFiles"), sum.meta_matches()),
     };
     let mut args = Vec::new();
     if c.name != "list" {
-        args.extend(sum.input.pattern().filter(|x| !x.is_empty()).map(|x| format!("pattern={x}")));
+        args.extend(sum.input.pattern().filter(|x| !x.is_empty()).map(str::to_owned));
     }
     if c.name == "grep" {
-        args.extend(sum.include().map(|x| format!("include={x}")));
+        args.extend(sum.include().map(str::to_owned));
     }
-    let tag = count.filter(|n| *n > 0).map(|n| (opencode_i18n::plural!("ui.messagePart.context.matchCount", n), false));
+    let matches = count.filter(|n| *n > 0).map(|n| opencode_i18n::plural!("ui.messagePart.context.matchCount", n));
     let searched = sum.input.path().or_else(|| s.session_directory(cx.session)).unwrap_or("/");
-    let t = Trigger { title: title.into(), subtitle: directory(s, cx.session, searched), args, tag, ..Default::default() };
+    let t = Trigger { title: title.into(), subtitle: directory(s, cx.session, searched), args, matches, ..Default::default() };
     still(trigger(s, p, cx, c, d, t, Press::None, None))
 }
 
@@ -177,7 +183,7 @@ pub fn search<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
 pub fn webfetch<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let d = Display::of(s, cx, c, false);
     let url = c.summary().input.url().filter(|u| !u.is_empty()).filter(|_| d.phase != super::Phase::Pending);
-    let t = Trigger { title: opencode_i18n::t!("ui.tool.fetch").into(), link: url.map(|u| webfetch_link::<S>(p, u).key("subtitle")), ..Default::default() };
+    let t = Trigger { title: opencode_i18n::t!("ui.tool.activity.openPage").into(), link: url.map(|u| webfetch_link::<S>(p, u).key("subtitle")), ..Default::default() };
     still(trigger(s, p, cx, c, d, t, Press::None, None))
 }
 
@@ -368,17 +374,7 @@ pub(super) fn loaded_item<S: TimelineHost>(s: &S, p: &Pal, label: &str, values: 
     loaded_item_frame(p, label, value, kind)
 }
 
-/// Any other tool, an MCP server's: "Called `tool`", the first of its description, query, URL,
-/// path, pattern or name, and up to three more of its plain inputs.
+/// Unknown media tools use the same presentation as external calls.
 pub fn generic<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
-    let sum = c.summary();
-    let subtitle = sum.generic_subtitle().map(str::to_owned);
-    let args = sum
-        .input
-        .custom()
-        .map(|ci| ci.generic_args.iter().map(ToString::to_string).collect())
-        .unwrap_or_default();
-    let t = Trigger { title: opencode_i18n::t!("ui.basicTool.called", tool = c.name).into(), subtitle, args, ..Default::default() };
-    still(trigger(s, p, cx, c, d, t, Press::None, None))
+    super::codemode::mcp_tool(s, p, cx, c)
 }

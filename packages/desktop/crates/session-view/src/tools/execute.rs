@@ -141,7 +141,7 @@ pub fn execute<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, after_changes
     let mut d = Display::of(s, cx, c, opens);
     d.fold = if opens { Fold::Expanded } else { Fold::Collapsed };
     let tag = error.as_ref().map(|_| (opencode_i18n::t!("ui.toolErrorCard.failed").to_owned(), true));
-    let t = Trigger { title: opencode_i18n::t!("ui.tool.execute").into(), compact: true, tag, ..Default::default() };
+    let t = Trigger { title: opencode_i18n::t!("ui.tool.activity.runScript").into(), compact: true, tag, ..Default::default() };
     let has_code = c.summary().input.has_code;
     let view_code = (has_code && *c.status != ToolStatus::Pending).then(|| view_code_button::<S>(p, cx.session, c.id).ml(4.0));
     let line = trigger(s, p, cx, c, d, t, Press::None, view_code);
@@ -179,6 +179,24 @@ struct FlatCall {
     running: bool,
     failed: bool,
     interrupted: bool,
+}
+
+impl FlatCall {
+    fn phase(&self, live: bool) -> super::Phase {
+        if self.interrupted || (self.running && !live) { return super::Phase::Stopped }
+        if self.failed { return super::Phase::Errored }
+        if self.running { return super::Phase::Running }
+        super::Phase::Completed
+    }
+}
+
+pub(super) fn preview(c: &Call, live: bool) -> Option<(String, Option<String>, super::Phase)> {
+    let plan = flat_calls_plan(c.id, c.payload, CALLS_SHOWN);
+    let calls = &plan.visible;
+    let active = calls.iter().rfind(|fc| fc.running && live)
+        .or_else(|| calls.iter().rfind(|fc| fc.failed))
+        .or_else(|| calls.last())?;
+    Some((super::description::action(&active.tool).into_owned(), active.args_summary.as_deref().map(str::to_owned), active.phase(live)))
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -293,7 +311,8 @@ fn call_row<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, n: usize, fc: &F
     let opens = raw_input_range.is_some();
     let k = sub_key(id, format!("call-{n}"));
     let open = opens && s.expanded().contains(&k);
-    let name = &*fc.tool;
+    let action = super::description::action(&fc.tool);
+    let name = action.as_ref();
     let name_font = UI.lh(20.0);
     let shown = if fc.running && cx.live {
         crate::working::shimmer(s, p, name, name_font)
@@ -302,17 +321,16 @@ fn call_row<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, n: usize, fc: &F
         if fc.interrupted && opens { name_el.group_color(p.text) } else { name_el }
     };
     let mut line = row().key(format!("call-{n}")).w_full().gap(6.0).center_y().child(shown.key("name"));
-    if fc.failed {
-        let warn = icon(&rune_theme_opencode::icons::OUTLINE_HEXAGONAL_WARNING, 14.0).color(p.danger).offset(0.0, 1.0);
-        line = line.child(el().key("warn").w(14.0).center().child(warn));
-    }
+    let phase = fc.phase(cx.live);
     if !open && let Some(sum) = fc.args_summary.as_deref() {
         let ink = if fc.interrupted { p.faint } else { p.muted };
         let args = text(sum.to_owned()).key("args").font(TOOL_CODE).color(ink).truncate_fade().shrink().min_w(0.0);
         line = line.child(if opens { args.group_color(p.text) } else { args });
     }
+    line = line.child(super::description::badge(p, phase));
     if opens {
         line = line
+            .help(opencode_i18n::t!("ui.tool.activity.technicalDetails"))
             .role("button")
             .expanded(open)
             .radius(4.0)
@@ -332,7 +350,9 @@ fn call_row<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, n: usize, fc: &F
         && let Ok(RawInputEntries(Some(entries))) = serde_json::from_str::<RawInputEntries<'_>>(raw_in)
         && !entries.is_empty()
     {
-        let mut list = col().key("input").w_full().gap(2.0).pl(13.0);
+        let mut list = col().key("input").w_full().gap(2.0).pl(13.0)
+            .child(text(opencode_i18n::t!("ui.tool.activity.technicalDetails")).font(UI).color(p.muted))
+            .child(text(fc.tool.to_string()).font(TOOL_CODE).color(p.text).dir(rune::Direction::Ltr));
         for (key, raw_val) in entries {
             let shown = format_raw_input_value(raw_val.get());
             list = list.child(

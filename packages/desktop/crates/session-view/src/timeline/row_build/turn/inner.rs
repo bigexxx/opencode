@@ -75,7 +75,7 @@ pub(super) fn memo_group_row(
     let open = disc_open(
         expanded,
         &disclosure,
-        disclosure.starts_with("r-") && detail.expanded(Category::Thinking),
+        Disclosures::group_default(&disclosure) || disclosure.starts_with("r-") && detail.expanded(Category::Thinking),
     );
     let shutting = !open && disc_shutting(expanded, &disclosure);
     let after = flat_exec && after_changes;
@@ -154,12 +154,8 @@ pub(super) fn memo_group_row(
             (hooks.store_group)(w, ver_hash, range.end, open_aux);
         }
         return Some(spec.memo_row_hashed(p, shell, ver_hash, || {
-            // A closed row only looks for its old heading on an actual memo miss.
-            let plan = if !mounted && !has_fold {
-                (hooks.resolve_plan)(mounted)
-            } else {
-                plan
-            };
+            // Closed rows need the latest call's target and status, which a
+            // cached heading alone cannot supply. Rebuild only on memo misses.
             if let Some(plan) = plan {
                 return (hooks.build_planned)(&plan, start..range.end);
             }

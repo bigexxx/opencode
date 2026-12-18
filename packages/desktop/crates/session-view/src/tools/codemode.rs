@@ -3,7 +3,7 @@
 //! - `repeat_badge`: compact mono `×N` count badge for collapsed Code Mode loop calls
 //! - `namespace_chip`: inline mono chip for raw MCP/arbitrary namespaces (`figma`, `agent-canvas`)
 //! - `script_tool`: unflattened `Script` row (0-call pure-JS, streaming, or >10 fan-out loops)
-//! - `mcp_tool`: arbitrary/MCP namespaced tool row with zero-click inline args + expandable params card
+//! - `mcp_tool`: external tool action with expandable technical details
 //! - `codemode_search_tool`: `Loaded <ns> tools` / `Searched tools <query>` row
 //! - `codemode_llm_tool`: `Model <label>` row
 //! - `repeated_read_tool`: repeated `Read <file> offset=… limit=… ×N` row
@@ -16,9 +16,8 @@ use super::lists::{loaded_item, read_args_summary};
 use super::{Call, Ctx, Display, Press, Trigger, body, disclosure, file_name, still, trigger};
 use crate::TimelineHost;
 use crate::activity::{BADGE_PX, micro_badge, whisper_tint};
-use crate::focus::FocusExt;
 use crate::palette::Pal;
-use crate::style::{HOVER_FADE, INSTANT, UI, arrow, readable};
+use crate::style::{INSTANT, UI, readable};
 use crate::turns::codemode::split_tool_namespace;
 
 const CHIP_FONT: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(16.0);
@@ -165,7 +164,7 @@ pub fn script_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let view_code = (has_code && *c.status != ToolStatus::Pending)
         .then(|| super::execute::view_code_button::<S>(p, cx.session, c.id).ml(4.0));
     let t = Trigger {
-        title: opencode_i18n::t!("ui.timeline.script.title").into(),
+        title: opencode_i18n::t!("ui.tool.activity.runScript").into(),
         compact: true,
         subtitle: summary,
         tag,
@@ -246,68 +245,6 @@ fn script_summary_from(
     format_script_counts(&sum.execute()?.script)
 }
 
-/// Minimum column width needed to keep `mcp_tool`'s inline preview on one line without expanding,
-/// evaluated directly from [`opencode_kit::model::ToolSummary`] without materializing `input`.
-/// Returns `None` when there are no args (never expands), `Some(INFINITY)` when args always
-/// expand (> 3 entries or long/multiline/nested values), or the exact overflow threshold.
-fn mcp_min_width(
-    sum: &opencode_kit::model::ToolSummary,
-    tool_name: &str,
-    repeat: Option<u64>,
-) -> Option<f32> {
-    let ci = sum.input.custom()?;
-    if ci.arg_count == 0 {
-        return None;
-    }
-    if ci.has_complex_arg {
-        return Some(f32::INFINITY);
-    }
-    let called_w = rune::text::measure(
-        opencode_i18n::t!("ui.timeline.codemode.called"),
-        &[],
-        UI,
-        None,
-    )
-    .0;
-    let pad = 2.0 * BADGE_PX;
-    let chip_w = if split_tool_namespace(tool_name).is_some() {
-        rune::text::measure(tool_name, &[], CHIP_FONT, None).0 + pad + 6.0
-    } else {
-        0.0
-    };
-    let badge_w = repeat_width(repeat);
-    let mut inline = String::from("(");
-    for (idx, (k, preview)) in ci.mcp_args.iter().enumerate() {
-        if idx > 0 {
-            inline.push_str(", ");
-        }
-        inline.push_str(k);
-        inline.push_str(": ");
-        inline.push_str(preview);
-    }
-    inline.push(')');
-    let args_w = rune::text::measure(&inline, &[], CHIP_FONT, None).0;
-    // Account for 6 pt gaps, group rail indent (14 pt), and 16 pt chevron + 6 pt gap room.
-    Some(called_w + chip_w + 6.0 + args_w + badge_w + 42.0)
-}
-
-/// Whether `mcp_tool` has args that warrant an expandable parameter card (`codemode-tools.tsx:130-143`),
-/// evaluated directly from [`opencode_kit::model::ToolSummary`] against session `session`'s timeline
-/// column via a boolean `layout_with` predicate so MCP tool rows skip 1 px drag invalidations.
-pub fn mcp_expandable<S: TimelineHost>(
-    s: &S,
-    session: &str,
-    sum: &opencode_kit::model::ToolSummary,
-    tool_name: &str,
-    repeat: Option<u64>,
-) -> bool {
-    match mcp_min_width(sum, tool_name, repeat) {
-        None => false,
-        Some(need) if !need.is_finite() => true,
-        Some(need) => super::lists::column_below(s, session, need),
-    }
-}
-
 fn is_primitive_array(v: &Value) -> Option<&[Value]> {
     let arr = v.as_array()?;
     if arr.is_empty() || arr.len() > 8 {
@@ -316,107 +253,6 @@ fn is_primitive_array(v: &Value) -> Option<&[Value]> {
     arr.iter()
         .all(|x| matches!(x, Value::String(_) | Value::Number(_) | Value::Bool(_)))
         .then_some(arr.as_slice())
-}
-
-#[inline(never)]
-fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, title: El) -> El {
-    let sum = c.summary();
-    let ci = sum.input.custom();
-    let arg_count = ci.map_or(0, |x| x.arg_count);
-    let repeat = sum.repeat_count();
-    let id = format!("tool-{}", c.id);
-    let called = opencode_i18n::t!("ui.timeline.codemode.called");
-    let mut words = row()
-        .key("words")
-        .gap(6.0)
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        .child_exit(rune::Transition::none())
-        .child(title);
-    if split_tool_namespace(c.name).is_some() {
-        words = words.child(called_chip(p, c.name));
-    }
-    if let Some(ci) = ci.filter(|_| arg_count > 0 && !(expandable && d.open())) {
-        // Build the entire `(k1: v1, k2: v2, ...)` preview as one styled text run so earlier
-        // arguments stay intact and truncation/fade occurs only once at the far right edge
-        // (`codemode-tools.tsx:161-177`, `timeline-next.css:760-769`).
-        let mut buf = String::from("(");
-        let mut spans: Vec<rune::Span> = vec![rune::Span::new(0, 1).color(p.faint)];
-        for (idx, (k, preview)) in ci.mcp_args.iter().enumerate() {
-            if idx > 0 {
-                let at = buf.len();
-                buf.push_str(", ");
-                spans.push(rune::Span::new(at, buf.len()).color(p.faint));
-            }
-            let key_at = buf.len();
-            buf.push_str(k);
-            spans.push(rune::Span::new(key_at, buf.len()).color(p.muted));
-            let colon_at = buf.len();
-            buf.push_str(": ");
-            spans.push(rune::Span::new(colon_at, buf.len()).color(p.faint));
-            buf.push_str(preview);
-        }
-        if arg_count > 3 {
-            let at = buf.len();
-            buf.push_str(", \u{2026}");
-            spans.push(rune::Span::new(at, buf.len()).color(p.faint));
-        }
-        let close_at = buf.len();
-        buf.push(')');
-        spans.push(rune::Span::new(close_at, buf.len()).color(p.faint));
-        words = words.child(crate::style::align_baseline(
-            readable(
-                p,
-                text(buf)
-                    .key("codemode-inline-args")
-                    .dir(rune::Direction::Ltr)
-                    .font(CHIP_FONT)
-                    .color(p.text)
-                    .spans(spans)
-                    .truncate_fade(),
-            )
-            .shrink()
-            .min_w(0.0),
-            UI,
-            CHIP_FONT,
-        ));
-    }
-    if let Some(badge) = repeat_badge(p, repeat) {
-        words = words.child(badge);
-    }
-    let mut button = row()
-        .key(id)
-        .h(28.0)
-        .gap(6.0)
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        .frame_motion(INSTANT)
-        .child(words);
-    if expandable {
-        let a = el()
-            .key("arrow")
-            .w(16.0)
-            .h(24.0)
-            .center()
-            .frame_motion(INSTANT)
-            .child(arrow(p, d.open()));
-        button = button
-            .child(if d.open() || crate::style::hover_none() {
-                a
-            } else {
-                a.group_opacity(0.0, 1.0)
-            })
-            .role("button")
-            .label(format!("{called} {}", c.name))
-            .expanded(d.open())
-            .radius(4.0)
-            .focus_default(p)
-            .hover_group_focus()
-            .hover_motion(HOVER_FADE, HOVER_FADE);
-    }
-    button
 }
 
 #[inline(never)]
@@ -531,39 +367,18 @@ fn mcp_params_card(p: &Pal, inp: &Value, copy_btn: El, large_body: &dyn Fn(&str)
     body(card, false, crate::timeline::rhythm::S - 6.0)
 }
 
-/// Arbitrary / MCP namespaced tool call (`McpTool`, `codemode-tools.tsx:114-224`):
-/// `Called <namespace.method> (k: v, …) [×N]`, expanding into a structured parameter card only
-/// when args overflow or contain nested values.
+/// Keep namespaced calls readable even when all parameters fit on the line.
+/// The raw method and arguments are available by expanding the row.
 pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let sum = c.summary();
-    let expandable = mcp_expandable(s, cx.session, sum, c.name, sum.repeat_count());
-    let d = Display::of(s, cx, c, expandable);
-    let called = opencode_i18n::t!("ui.timeline.codemode.called");
-    let title = if d.busy() {
-        crate::working::shimmer(s, p, called, UI).key("title")
-    } else {
-        text(called).key("title").font(UI).color(p.muted)
+    let d = Display::of(s, cx, c, true);
+    let t = Trigger {
+        title: super::description::action(c.name),
+        subtitle: super::description::target(c),
+        compact: true,
+        ..Default::default()
     };
-    let mut button = mcp_trigger_button_face(p, c, d, expandable, title);
-    if expandable {
-        button = button.on_press(crate::disclosure::set::<S>(
-            super::key(c.id),
-            super::default_open(s, c),
-            format!("tool-{}", c.id),
-        ));
-    }
-    let actions: Vec<El> = super::source_execute_code_action(s, p, cx.session, c)
-        .into_iter()
-        .chain(s.tool_row_action(p, cx.session, c))
-        .collect();
-    let line = super::action_line(
-        row().key("line").w_full().h(28.0).gap(2.0).center_y(),
-        button,
-        actions,
-    );
-    if !expandable {
-        return still(line);
-    }
+    let details = opencode_i18n::t!("ui.tool.activity.technicalDetails");
+    let line = trigger(s, p, cx, c, d, t, Press::Toggle(super::key(c.id)), None).help(details);
     disclosure(s, line, d, || {
         let inp = c.payload.input();
         let raw_json = serde_json::to_string_pretty(&inp).unwrap_or_else(|_| "{}".into());
@@ -582,7 +397,9 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         );
         let large_body =
             |pretty: &str| super::log::visible::<S>(p, pretty, CHIP_FONT, p.text, false, 16.0);
-        mcp_params_card(p, &inp, copy_btn, &large_body)
+        col().w_full()
+            .child(row().gap(6.0).center_y().child(text(details).font(UI).color(p.muted)).child(called_chip(p, c.name)))
+            .child(mcp_params_card(p, &inp, copy_btn, &large_body))
     })
 }
 
@@ -688,7 +505,7 @@ pub fn repeated_read_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) ->
     let d = Display::of(s, cx, c, false);
     let sum = c.summary();
     let t = Trigger {
-        title: opencode_i18n::t!("ui.tool.read").into(),
+        title: opencode_i18n::t!("ui.tool.activity.readFile").into(),
         compact: true,
         subtitle: sum.input.path().map(|x| file_name(x).to_owned()),
         args: read_args_summary(sum),

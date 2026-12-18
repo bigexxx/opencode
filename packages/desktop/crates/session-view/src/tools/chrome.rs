@@ -23,6 +23,17 @@ pub(super) fn default_open_in(d: Detail, c: &Call) -> bool {
             && d.expanded(category))
 }
 
+pub(super) fn phase(c: &Call, live: bool) -> Phase {
+    if c.is_stopped() { return Phase::Stopped }
+    match c.status {
+        ToolStatus::Pending if live => Phase::Pending,
+        ToolStatus::Running if live => Phase::Running,
+        ToolStatus::Pending | ToolStatus::Running => Phase::Stopped,
+        ToolStatus::Completed => Phase::Completed,
+        ToolStatus::Error => Phase::Errored,
+    }
+}
+
 #[inline(never)]
 pub(super) fn display_of_in(
     expanded: &Disclosures,
@@ -31,13 +42,7 @@ pub(super) fn display_of_in(
     c: &Call,
     opens: bool,
 ) -> Display {
-    let phase = match c.status {
-        ToolStatus::Pending if live => Phase::Pending,
-        ToolStatus::Running if live => Phase::Running,
-        ToolStatus::Pending | ToolStatus::Running => Phase::Stopped,
-        ToolStatus::Completed => Phase::Completed,
-        ToolStatus::Error => Phase::Errored,
-    };
+    let phase = phase(c, live);
     let disclosure = key(c.id);
     let default = default_open_in(d, c);
     let state = opens.then(|| expanded.get(&disclosure)).flatten();
@@ -263,9 +268,11 @@ pub(super) fn trigger_button_face(
             .child(text(m).key("matches").font(UI).color(p.muted));
     }
     let badge = codemode::repeat_badge(p, c.summary().repeat_count());
-    let decorated = t.tag.is_some() || badge.is_some();
+    let decorated = true;
     if let Some((label, danger)) = t.tag {
         words = words.child(crate::activity::tag(p, &label, danger));
+    } else {
+        words = words.child(super::description::badge(p, d.phase));
     }
     if let Some(badge) = badge {
         words = words.child(badge);

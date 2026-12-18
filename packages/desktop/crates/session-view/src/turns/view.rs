@@ -122,7 +122,13 @@ pub fn group<S: TimelineHost>(
         steps,
         activity::activity_with(steps, s.full_codemode(session)),
     );
-    draw_group(s, p, session, key, &heading, None, turn, live, fade)
+    let group = draw_group(s, p, session, key, &heading, None, turn, live, fade);
+    let calls = || steps.iter().rev().filter_map(call);
+    let current = calls().find(|c| crate::tools::busy(c.status, live)).or_else(|| calls().next());
+    let Some(current) = current else { return group };
+    let preview = crate::tools::description::preview(p, &current, live).pl(STEP_INSET);
+    let (session, key) = (session.to_owned(), key.to_owned());
+    group.child(preview.on_press(move |s: &mut S, tx: &mut rune::Tx| super::heights::press_group(s, tx, &session, &key)))
 }
 
 #[allow(clippy::too_many_arguments)]

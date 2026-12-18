@@ -7,11 +7,11 @@ use std::fmt;
 use std::rc::Rc;
 
 use opencode_kit::json::lenient::{
-    KeyStr, StrictIgnored, StrictLenientStr, lenient_arms, strict_drain_map, strict_drain_seq,
+    KeyStr, StrictIgnored, StrictLenientStr, lenient_arms, strict_drain_seq,
 };
 use opencode_kit::model::ToolPayload;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde_json::{Number, Value, value::RawValue};
+use serde_json::{Value, value::RawValue};
 
 use super::{FlatCall, FlatCallsPlan};
 use crate::tools::plain::one_line_prefix;
@@ -177,140 +177,11 @@ pub(super) fn flat_calls_plan(id: &str, payload: &ToolPayload, limit: usize) -> 
     )
 }
 
-/// Single-line non-selectable `[k=v, ...]` preview budget (`512` accounting units, with `k.len()`
-/// byte accounting and a `16..=256`-char per-string value cap), preventing huge inline arguments
-/// (e.g. `write.content`) from being copied and Parley-shaped on a `.truncate_fade()` trigger line.
-const CALL_ARGS_MAX_CHARS: usize = 512;
-const CALL_ARG_VALUE_MIN_CHARS: usize = 16;
-const CALL_ARG_VALUE_MAX_CHARS: usize = 256;
-const MAX_EMPTY_TRACKED_SLOTS: usize = 64;
-
-enum PreviewVal {
-    /// Already whitespace-collapsed to at most `CALL_ARG_VALUE_MAX_CHARS` chars (`one_line_prefix`).
-    Str(String),
-    /// Formatted JSON number or boolean scalar.
-    Scalar(String),
-}
-
-struct PreviewScalar(Option<PreviewVal>);
-
-impl<'de> Deserialize<'de> for PreviewScalar {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = PreviewScalar;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("any JSON value")
-            }
-
-            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(PreviewScalar(None))
-            }
-
-            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(PreviewScalar(None))
-            }
-
-            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
-                Ok(PreviewScalar(Some(PreviewVal::Scalar(
-                    if v { "true" } else { "false" }.to_owned(),
-                ))))
-            }
-
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
-                Ok(PreviewScalar(Some(PreviewVal::Scalar(v.to_string()))))
-            }
-
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
-                Ok(PreviewScalar(Some(PreviewVal::Scalar(v.to_string()))))
-            }
-
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
-                Ok(PreviewScalar(
-                    Number::from_f64(v).map(|num| PreviewVal::Scalar(num.to_string())),
-                ))
-            }
-
-            fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
-                let (p, _) = one_line_prefix(s, CALL_ARG_VALUE_MAX_CHARS);
-                Ok(PreviewScalar(Some(PreviewVal::Str(p))))
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-                strict_drain_seq(seq)?;
-                Ok(PreviewScalar(None))
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                strict_drain_map(map)?;
-                Ok(PreviewScalar(None))
-            }
-        }
-        d.deserialize_any(V)
-    }
-}
-
-type PreviewEntry<'a> = (Cow<'a, str>, Option<PreviewVal>);
-
-/// Conservative lower bound on final preview budget consumed by `entries`, guaranteeing we never
-/// stop capturing distinct keys before `CALL_ARGS_MAX_CHARS` is actually reached.
-fn min_preview_used(entries: &[PreviewEntry<'_>]) -> usize {
-    let mut used = 0usize;
-    let mut any = false;
-    for (k, val) in entries {
-        let Some(val) = val else { continue };
-        if any {
-            used += 2;
-        }
-        any = true;
-        let min_val = match val {
-            PreviewVal::Str(s) => s.chars().count().min(CALL_ARG_VALUE_MIN_CHARS),
-            PreviewVal::Scalar(s) => s.len(),
-        };
-        used += k.len() + 1 + min_val;
-    }
-    used
-}
-
-fn format_preview_entries(entries: &[PreviewEntry<'_>]) -> Option<String> {
-    let mut out = String::new();
-    let mut used = 0usize;
-    for (k, val) in entries {
-        let Some(val) = val else { continue };
-        let shown: &str = match val {
-            PreviewVal::Str(s) => {
-                let rem = CALL_ARGS_MAX_CHARS
-                    .saturating_sub(used + k.len() + 4)
-                    .clamp(CALL_ARG_VALUE_MIN_CHARS, CALL_ARG_VALUE_MAX_CHARS);
-                match s.char_indices().nth(rem) {
-                    Some((byte_idx, _)) => &s[..byte_idx],
-                    None => s.as_str(),
-                }
-            }
-            PreviewVal::Scalar(s) => s.as_str(),
-        };
-        if out.is_empty() {
-            out.push('[');
-        } else {
-            out.push_str(", ");
-            used += 2;
-        }
-        out.push_str(k);
-        out.push('=');
-        out.push_str(shown);
-        used += k.len() + 1 + shown.chars().count();
-        if used >= CALL_ARGS_MAX_CHARS {
-            break;
-        }
-    }
-    if out.is_empty() {
-        None
-    } else {
-        out.push(']');
-        Some(out)
-    }
-}
+/// Show one target regardless of JSON key order. Never materialize unrelated
+/// fields (e.g. a file's contents) just to render a collapsed call.
+const TARGETS: &[&str] = &[
+    "command", "description", "query", "pattern", "path", "filePath", "file_path", "url", "target", "name", "agent",
+];
 
 #[derive(Default)]
 struct InputSummary {
@@ -331,23 +202,19 @@ impl<'de> Deserialize<'de> for InputSummary {
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut has_entries = false;
-                let mut entries: Vec<PreviewEntry<'de>> = Vec::new();
+                let mut priority = TARGETS.len();
+                let mut summary = None;
                 while let Some(KeyStr(key)) = map.next_key::<KeyStr<'de>>()? {
                     has_entries = true;
-                    if let Some(pos) = entries.iter().position(|(k, _)| *k == key) {
-                        entries[pos].1 = map.next_value::<PreviewScalar>()?.0;
-                        continue;
-                    }
-                    if min_preview_used(&entries) >= CALL_ARGS_MAX_CHARS {
+                    let Some(index) = TARGETS[..priority].iter().position(|field| *field == key) else {
                         map.next_value::<StrictIgnored>()?;
                         continue;
-                    }
-                    let val = map.next_value::<PreviewScalar>()?.0;
-                    if val.is_some() || entries.len() < MAX_EMPTY_TRACKED_SLOTS {
-                        entries.push((key, val));
+                    };
+                    if let Some(value) = map.next_value::<StrictLenientStr<'de>>()?.0.filter(|v| !v.trim().is_empty()) {
+                        summary = Some(one_line_prefix(&value, 240).0);
+                        priority = index;
                     }
                 }
-                let summary = format_preview_entries(&entries);
                 Ok(InputSummary { has_entries, summary })
             }
         }
@@ -355,7 +222,7 @@ impl<'de> Deserialize<'de> for InputSummary {
     }
 }
 
-/// `[k=v, …]` of `input`'s scalar fields, for a call already parsed as a [`Value`].
+/// The same compact target for an input already parsed as a [`Value`].
 pub(in crate::tools) fn call_args_summary(input: &Value) -> Option<String> {
     InputSummary::deserialize(input).ok()?.summary
 }

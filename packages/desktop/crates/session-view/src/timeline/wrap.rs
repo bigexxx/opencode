@@ -393,7 +393,7 @@ impl RowSpec {
             !is_open_in(
                 expanded,
                 &d,
-                d.starts_with("r-") && detail.expanded(Category::Thinking),
+                Disclosures::group_default(&d) || d.starts_with("r-") && detail.expanded(Category::Thinking),
             ) && !ev_open
         } else if self.key.starts_with("n-")
             || matches!(

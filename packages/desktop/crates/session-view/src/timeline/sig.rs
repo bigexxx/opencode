@@ -325,8 +325,8 @@ fn spec_sig_inner(
                     let open = disc_open(
                         expanded,
                         &disc,
-                        disc.starts_with("r-")
-                            && ctx.detail.expanded(crate::detail::Category::Thinking),
+                        Disclosures::group_default(&disc)
+                            || disc.starts_with("r-") && ctx.detail.expanded(crate::detail::Category::Thinking),
                     );
                     let shutting = !open && disc_shutting(expanded, &disc);
                     let hdr_stamp = (host.group_header_stamp)(&disc, open || shutting);

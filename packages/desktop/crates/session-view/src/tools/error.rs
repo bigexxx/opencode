@@ -138,14 +138,14 @@ pub fn shut_width<S: TimelineHost>(s: &S, session: &str, c: &Call) -> f32 {
 /// The tool's name, as its trigger says it.
 fn name(c: &Call) -> String {
     if c.is_script_error() {
-        return opencode_i18n::t!("ui.timeline.script.title").to_owned();
+        return opencode_i18n::t!("ui.tool.activity.runScript").to_owned();
     }
     match c.name {
         // Named by what they did rather than the provider (`error-card.tsx`'s `titles`).
         "websearch" => opencode_i18n::t!("ui.tool.searchWeb").to_owned(),
-        "webfetch" => opencode_i18n::t!("ui.tool.fetch").to_owned(),
+        "webfetch" => opencode_i18n::t!("ui.tool.activity.openPage").to_owned(),
         "multiedit" => crate::turns::tool_title("edit").to_owned(),
-        other => crate::turns::tool_title(other).to_owned(),
+        other => super::description::action(other).into_owned(),
     }
 }
 

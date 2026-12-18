@@ -51,7 +51,7 @@ pub fn shell<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         if writing { opencode_i18n::t!("ui.tool.shell.writingCommand").to_owned() } else { one_line(command) }
     });
     let t = Trigger {
-        title: opencode_i18n::t!("ui.tool.shell").into(), compact: true, subtitle, code: !writing,
+        title: opencode_i18n::t!("ui.tool.activity.runCommand").into(), compact: true, subtitle, code: !writing,
         console_command: !command.is_empty() && inline, tag: outcome(c), ..Default::default()
     };
     if out_len > log::INLINE {
@@ -185,8 +185,8 @@ impl CommandFold {
             } else {
                 // The trigger mirrors but the console and its offset are physical.
                 // Give the ink back both end insets so it wraps at the open width.
-                let title_gap = rune::text::measure(opencode_i18n::t!("ui.tool.shell"), &[], crate::style::UI, None).0 + 6.0;
-                let arrow_gap = 16.0 + 6.0;
+                let title_gap = rune::text::measure(opencode_i18n::t!("ui.tool.activity.runCommand"), &[], crate::style::UI, None).0 + 6.0;
+                let arrow_gap = 16.0 + 12.0 + crate::activity::tag_width(super::description::status(self.display.phase));
                 let inset = PAD_X + crate::scroller::border_width(RING);
                 let trim = (title_gap + arrow_gap - 2.0 * inset).max(0.0);
                 clip = clip.self_stretch().mr(trim);
