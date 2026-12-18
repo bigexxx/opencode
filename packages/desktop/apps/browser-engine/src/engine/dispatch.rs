@@ -83,7 +83,8 @@ impl EngineManager {
                 {
                     let applied = if device.is_some() && scale.is_finite() { scale.clamp(0.25, 4.0) } else { 1.0 };
                     t.emulation_scale.store(applied.to_bits(), Ordering::Release);
-                    emulation::apply(device.as_ref(), scale, user_agent.as_deref(), |method, params| self.send_internal_cdp(&t.host, method, params));
+                    let mobile = emulation::apply(device.as_ref(), scale, user_agent.as_deref(), |method, params| self.send_internal_cdp(&t.host, method, params));
+                    t.input_guard.lock().unwrap().set_mobile(mobile);
                 }
             }
             HostMsg::Resize { tab_id, width_pt, height_pt, scale } => {

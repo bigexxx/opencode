@@ -112,7 +112,7 @@ enum ProbeStep {
 
 enum OpKind {
     Probe { base: ProbeBase, step: ProbeStep },
-    Dispatched { request_id: u64, silent: bool, group_id: u64 },
+    Dispatched { request_id: u64, silent: bool, group_id: u64, mouse: bool },
 }
 
 impl OpKind {
@@ -183,7 +183,10 @@ impl TabEnv<'_> {
     fn dispatch_batch(&self, call: &mut InputCall) -> QueuedBatch {
         QueuedBatch {
             messages: vec![self.cdp_req(&call.method, call.params.take(), None)],
-            kind: OpKind::Dispatched { request_id: call.request_id, silent: call.silent, group_id: call.group_id },
+            kind: OpKind::Dispatched {
+                request_id: call.request_id, silent: call.silent, group_id: call.group_id,
+                mouse: call.method == "Input.dispatchMouseEvent",
+            },
         }
     }
 
@@ -208,14 +211,41 @@ fn send_fail(tab_id: u64, request_id: u64, msg: &str, out_tx: &Output) {
 }
 
 #[derive(Default)]
+enum GuardState {
+    #[default]
+    Idle,
+    Ready(QueuedBatch),
+    Awaiting(ActiveOp),
+}
+
+impl GuardState {
+    fn active(&self) -> Option<&ActiveOp> {
+        match self {
+            Self::Awaiting(op) => Some(op),
+            _ => None,
+        }
+    }
+
+    fn take_active(&mut self) -> Option<ActiveOp> {
+        self.active()?;
+        let Self::Awaiting(op) = std::mem::take(self) else { unreachable!() };
+        Some(op)
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct InputGuard {
-    active: Option<ActiveOp>,
-    pending_send: Option<QueuedBatch>,
+    mobile: bool,
+    state: GuardState,
     queue: VecDeque<InputCall>,
     next_group_id: u64,
 }
 
 impl InputGuard {
+    pub(crate) fn set_mobile(&mut self, mobile: bool) {
+        self.mobile = mobile;
+    }
+
     pub(crate) fn alloc_group_id(&mut self) -> u64 {
         self.next_group_id = self.next_group_id.wrapping_add(1).max(1);
         self.next_group_id
@@ -236,7 +266,7 @@ impl InputGuard {
     }
 
     pub(crate) fn active_request_id(&self, msg_id: i32) -> Option<u64> {
-        self.active.as_ref().filter(|op| op.matches_id(msg_id)).map(|op| op.kind.request_id())
+        self.state.active().filter(|op| op.matches_id(msg_id)).map(|op| op.kind.request_id())
     }
 
     fn abort_active_if(
@@ -246,10 +276,10 @@ impl InputGuard {
         reason: Option<&str>,
         pred: impl FnOnce(&ActiveOp) -> bool,
     ) -> (Vec<i32>, bool) {
-        if !self.active.as_ref().is_some_and(pred) {
+        if !self.state.active().is_some_and(pred) {
             return (Vec::new(), false);
         }
-        let op = self.active.take().unwrap();
+        let op = self.state.take_active().unwrap();
         if let Some(msg) = reason {
             send_fail(tab_id, op.kind.request_id(), msg, out_tx);
         }
@@ -271,11 +301,10 @@ impl InputGuard {
     /// Fails all in-flight and queued calls (e.g. on renderer crash; READER-12 #444 Blocker #5).
     pub(crate) fn reset_all(&mut self, tab_id: u64, out_tx: &Output, reason: &str) {
         let mut failed_reqs = Vec::new();
-        if let Some(op) = self.active.take() {
-            failed_reqs.push(op.kind.request_id());
-        }
-        if let Some(pending) = self.pending_send.take() {
-            failed_reqs.push(pending.kind.request_id());
+        match std::mem::take(&mut self.state) {
+            GuardState::Idle => {}
+            GuardState::Awaiting(op) => failed_reqs.push(op.kind.request_id()),
+            GuardState::Ready(batch) => failed_reqs.push(batch.kind.request_id()),
         }
         while let Some(call) = self.queue.pop_front() {
             if !failed_reqs.contains(&call.request_id) {
@@ -293,15 +322,16 @@ impl InputGuard {
         }
     }
 
-    fn activate(&mut self, batch: QueuedBatch) -> (u64, u64, Vec<(i32, String)>) {
+    fn activate(&mut self, batch: QueuedBatch) -> (u64, u64, Vec<(i32, String)>, bool) {
         let msg_ids = batch.messages.iter().map(|(id, _)| *id).collect();
         let (req_id, gid) = (batch.kind.request_id(), batch.kind.group_id());
-        self.active = Some(ActiveOp { msg_ids, started_at: Instant::now(), kind: batch.kind });
-        (req_id, gid, batch.messages)
+        let lift = self.mobile && matches!(batch.kind, OpKind::Dispatched { mouse: true, .. });
+        self.state = GuardState::Awaiting(ActiveOp { msg_ids, started_at: Instant::now(), kind: batch.kind });
+        (req_id, gid, batch.messages, lift)
     }
 
     /// Advances the active input guard on its CDP reply inside `TabCdpObserver` (NEVER sends to
-    /// CEF directly; queues `pending_send` and returns `true` when [`pump`] should run).
+    /// CEF directly; queues the next batch and returns `true` when [`pump`] should run).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn on_reply(
         &mut self,
@@ -321,14 +351,14 @@ impl InputGuard {
         next_cdp_id: &AtomicI32,
         out_tx: &Output,
     ) -> bool {
-        let Some(mut op) = self.active.take() else { return false };
+        let Some(mut op) = self.state.take_active() else { return false };
         if !op.matches_id(msg_id) {
-            self.active = Some(op);
+            self.state = GuardState::Awaiting(op);
             return false;
         }
         let env = TabEnv { browser, is_popup, isolated, is_preview, snap, prompts, permissions, ledger, emulation_scale, next_cdp_id };
         match op.kind {
-            OpKind::Dispatched { request_id, silent, group_id } => {
+            OpKind::Dispatched { request_id, silent, group_id, .. } => {
                 if !ok {
                     let _ = out_tx.send(EngineMsg::CdpResponse { tab_id, request_id, ok: false, result: val });
                     self.drop_group(group_id);
@@ -341,12 +371,12 @@ impl InputGuard {
                 let (req_id, gid) = (base.call.request_id, base.call.group_id);
                 match advance_probe(msg_id, ok, &val, &mut op.msg_ids, &mut base, step, &env) {
                     Ok(Ok(batch)) => {
-                        self.pending_send = Some(batch);
+                        self.state = GuardState::Ready(batch);
                         true
                     }
                     Ok(Err(wait_step)) => {
                         op.kind = OpKind::Probe { base, step: wait_step };
-                        self.active = Some(op);
+                        self.state = GuardState::Awaiting(op);
                         false
                     }
                     Err(msg) => {
@@ -501,11 +531,11 @@ pub(crate) fn pump(
     loop {
         let next = {
             let mut g = guard.lock().unwrap();
-            if let Some(ref op) = g.active
+            if let Some(op) = g.state.active()
                 && op.kind.is_probe()
                 && op.started_at.elapsed() >= PROBE_TIMEOUT
             {
-                let timed_out = g.active.take().unwrap();
+                let timed_out = g.state.take_active().unwrap();
                 let (req_id, gid) = (timed_out.kind.request_id(), timed_out.kind.group_id());
                 g.drop_group(gid);
                 drop(g);
@@ -518,10 +548,11 @@ pub(crate) fn pump(
                 send_fail(tab_id, req_id, CHANGED, out_tx);
                 continue;
             }
-            if let Some(batch) = g.pending_send.take() {
-                g.activate(batch)
-            } else if g.active.is_some() {
+            if g.state.active().is_some() {
                 return;
+            }
+            if let GuardState::Ready(batch) = std::mem::take(&mut g.state) {
+                g.activate(batch)
             } else {
                 let Some(mut call) = g.queue.pop_front() else { return };
                 match prepare_call(&mut call, browser, &env) {
@@ -536,14 +567,23 @@ pub(crate) fn pump(
                 }
             }
         };
-        let (request_id, group_id, messages) = next;
+        let (request_id, group_id, messages, lift) = next;
         {
             let mut map = cdp_id_map.lock().unwrap();
             for (mid, _) in &messages {
                 map.insert(*mid, CdpPending::InputGuard);
             }
         }
-        if messages.iter().any(|(_, raw)| host.send_dev_tools_message(Some(raw.as_bytes())) != 1) {
+        // Chrome's mouse-to-touch converter consumes synthetic CDP pointer events.
+        // Bracket only the guarded dispatch on the CEF UI thread. The three
+        // messages share one ordered connection; a resize cannot interleave.
+        let touch = |enabled| {
+            let (_, raw) = env.cdp_req("Emulation.setEmitTouchEventsForMouse", json!({ "enabled": enabled, "configuration": "mobile" }), None);
+            host.send_dev_tools_message(Some(raw.as_bytes())) == 1
+        };
+        let sent = (!lift || touch(false)) && messages.iter().all(|(_, raw)| host.send_dev_tools_message(Some(raw.as_bytes())) == 1);
+        let restored = !lift || touch(true);
+        if !sent || !restored {
             {
                 let mut map = cdp_id_map.lock().unwrap();
                 for (mid, _) in &messages {
@@ -552,7 +592,7 @@ pub(crate) fn pump(
             }
             {
                 let mut g = guard.lock().unwrap();
-                g.active = None;
+                g.state = GuardState::Idle;
                 g.drop_group(group_id);
             }
             send_fail(tab_id, request_id, "send_dev_tools_message rejected", out_tx);

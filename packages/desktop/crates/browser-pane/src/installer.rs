@@ -24,7 +24,7 @@ pub(crate) use net_trust::sidecar::{debug_env_os as dev_override, is_reparse_or_
 /// protocol change); a release of a newer CEF with the same revision is an update for every app
 /// that accepts it.
 /// The fork adds an optional field to Emulate and advertises it at handshake.
-pub const ENGINE_REVISION: u32 = 63001;
+pub const ENGINE_REVISION: u32 = 63002;
 pub(crate) const BASE_REVISION: u32 = 63;
 /// Upstream 64–66 only added optional audio state and a host command we don't send.
 /// Check the wire changes before extending this range; Relay has its own revision.
@@ -305,7 +305,7 @@ impl Version {
 
     /// Whether this build speaks to an engine of this version.
     pub fn accepted(self) -> bool {
-        matches!(self.revision, ENGINE_REVISION | BASE_REVISION..=UPSTREAM_REVISION)
+        matches!(self.revision, 63001 | ENGINE_REVISION | BASE_REVISION..=UPSTREAM_REVISION)
     }
 }
 

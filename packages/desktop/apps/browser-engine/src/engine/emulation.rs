@@ -2,7 +2,7 @@
 use crate::wire::device::{Device, Profile};
 use serde_json::{Value, json};
 
-pub(super) fn apply(device: Option<&Device>, scale: f32, user_agent: Option<&str>, mut send: impl FnMut(&str, Value)) {
+pub(super) fn apply(device: Option<&Device>, scale: f32, user_agent: Option<&str>, mut send: impl FnMut(&str, Value)) -> bool {
     let profile = device.map_or(Profile::Desktop, |d| d.profile);
     let mobile = profile != Profile::Desktop;
     let agent = if let Some(value) = user_agent.filter(|s| !s.is_empty() && s.len() <= 1024 && s.trim() == *s && s.bytes().all(|b| (32..=126).contains(&b))) {
@@ -37,7 +37,8 @@ pub(super) fn apply(device: Option<&Device>, scale: f32, user_agent: Option<&str
         json!({"enabled":mobile,"configuration":"mobile"}),
     );
     let Some(d) = device else {
-        return send("Emulation.clearDeviceMetricsOverride", json!({}));
+        send("Emulation.clearDeviceMetricsOverride", json!({}));
+        return mobile;
     };
     // Stand alone against a modified host (`notes/for-dax.md` §0): bound CSS dimensions and scale.
     let width = d.width.clamp(1, 4096);
@@ -51,4 +52,5 @@ pub(super) fn apply(device: Option<&Device>, scale: f32, user_agent: Option<&str
         metrics["screenOrientation"] = json!({"type":if landscape { "landscapePrimary" } else { "portraitPrimary" },"angle":if landscape { 90 } else { 0 }});
     }
     send("Emulation.setDeviceMetricsOverride", metrics);
+    mobile
 }
