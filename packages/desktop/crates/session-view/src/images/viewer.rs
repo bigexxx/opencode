@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use rune::{Cx, El, Image, Key, KeyEvent, Spring, SpringPair, Transition, Tx, el};
-use rune_kit::{ImageZoom, Preview};
+use rune_kit::ImageZoom;
+use rune_kit::image_zoom::PreviewFrame;
 
 use opencode_kit::model::Attachment;
 
@@ -16,7 +17,7 @@ use crate::palette::Pal;
 // The viewer: Desktop's image preview (`@opencode/ui` `image-preview.tsx`). A click on any
 // timeline image (an attachment, a tool's picture, a reply's markdown image) grows it out of its
 // place into the image, fitted to the window over a scrim with the zoom bar under it
-// (rune-kit's `Preview`: zoom, pan, keys); Escape, the close button or a click on the backdrop
+// (rune-kit's `PreviewFrame` and `ImageZoom`); Escape, the close button or a click on the backdrop
 // shrinks it back into its thumbnail.
 
 /// Explicit promotion state from the already-ready thumbnail to the on-demand full-res image.
@@ -479,7 +480,8 @@ fn arrow<S: TimelineHost>(s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.media_store().zoom.owns_escape() {
         return true;
     }
-    if let Some(v) = inner::next_strip_viewing(s.media_store(), ev.key == Key::Left) {
+    let rtl = opencode_i18n::direction() == opencode_i18n::Direction::Rtl;
+    if let Some(v) = inner::next_strip_viewing(s.media_store(), (ev.key == Key::Left) != rtl) {
         // Swap in place as official Desktop does (`image-preview.tsx:59-60`) rather than
         // cross-flying outgoing and incoming thumbnails across the screen.
         tx.instant();
@@ -585,37 +587,62 @@ pub fn viewer<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
         .transition(Transition::none())
         .child(picture);
     let unclipped = home_in_view(s, cx);
-    let preview = Preview::new(zoom::<S>, natural, image)
+    let kit = crate::palette::kit(p);
+    let z = &store.zoom;
+    z.set_reduced_motion(cx.is_reduced_motion());
+    // Keep the frame's control bands out of the pan/zoom viewport.
+    let band = 44.0 + (kit.text_size(24.0) - 24.0).max(0.0);
+    let (body, fitted) = z.measure(window, natural, band);
+    let [x, y, w, h] = z.image_base_rect(body, fitted);
+    let dismiss = move |s: &mut S, tx: &mut Tx| {
+        if unclipped {
+            tx.unclipped_flights();
+        }
+        close(s, tx);
+    };
+    let mut surface = el().key("image-viewport").size(body[2], body[3])
+        .on_drag(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
+            if zoom(s).press(drag, true, tx) {
+                dismiss(s, tx);
+            }
+        })
+        .on_wheel(|s: &mut S, ev, tx| zoom(s).wheel(ev, tx))
+        .on_magnify(|s: &mut S, ev, tx| zoom(s).magnify(ev, tx))
+        .child(image.absolute(x, y).size(w, h).live_offset(z.pan_live()).instant_changes());
+    if z.zoomed() {
+        surface = surface.clip_fade_linear(12.0, 12.0, 12.0, 12.0);
+    }
+    let actual = !z.zoomed() && z.level() < 100;
+    let preview = PreviewFrame::<S>::new(surface)
+        .zoom(
+            opencode_i18n::percent(f64::from(z.level()) / 100.0),
+            |s, tx| zoom(s).zoom_out(tx),
+            move |s, tx| if actual { zoom(s).actual_size(tx) } else { zoom(s).fit(tx) },
+            |s, tx| zoom(s).zoom_in(tx),
+        )
         .icons(
             &rune_theme_opencode::icons::MINUS,
             &rune_theme_opencode::icons::PLUS,
         )
         .labels(
             opencode_i18n::t!("ui.imagePreview.zoomOut"),
-            opencode_i18n::t!("ui.imagePreview.zoomToFit"),
+            if actual { opencode_i18n::t!("desktop.menu.actualSize") } else { opencode_i18n::t!("ui.imagePreview.zoomToFit") },
             opencode_i18n::t!("ui.imagePreview.zoomIn"),
             opencode_i18n::t!("ui.common.close"),
         )
-        .format_level(|n| opencode_i18n::percent(f64::from(n) / 100.0))
         .controls_transition(Transition::opacity().springs(fade))
-        // A zoomed image keeps the arrow: official's grab and grabbing there
-        // (`packages/ui/src/components/image-preview.css:134,139`) are reset to the default
-        // cursor (`packages/desktop/src/renderer/styles.css:7-8`). Dragging still pans.
-        .pan_cursors(false)
-        .on_close(move |s: &mut S, tx: &mut Tx| {
-            if unclipped {
-                tx.unclipped_flights();
+        .on_close(dismiss)
+        .on_key(move |s, ev, tx| {
+            if arrow(s, ev, tx) {
+                return true;
             }
-            close(s, tx)
+            match zoom(s).key(ev, tx) {
+                Some(true) => { dismiss(s, tx); true }
+                Some(false) => true,
+                None => false,
+            }
         })
-        // Arrows step the gallery; every other key goes on to the preview's own zoom keys.
-        .on_key(arrow::<S>)
-        .build(
-            &store.zoom,
-            &crate::palette::kit(p),
-            window,
-            cx.is_reduced_motion(),
-        )
+        .build(&kit)
         .role("dialog")
         .label(v.name.clone());
     vec![scrim, preview]
