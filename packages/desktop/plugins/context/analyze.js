@@ -175,7 +175,7 @@ function computeContentSig(o, limit, compactionTrigger, reconcile, unattributedT
     }
     for (let i = 0; i < o.steps.length; i++) {
         const st = o.steps[i];
-        parts.push(`S:${st.index}:${st.prompt}:${st.delta}:${st.cacheRead}:${st.primaryCat}:${st.label}`);
+        parts.push(`S:${st.messageID}:${st.index}:${st.prompt}:${st.delta}:${st.cacheRead}:${st.primaryCat}:${st.label}`);
     }
     return parts.join(";");
 }
@@ -298,7 +298,7 @@ function snapshotFromServer(sid, srv, limit, prevSnap) {
         const inp = num(s.input, 0), cr = num(s.cacheRead, 0), cw = num(s.cacheWrite, 0);
         const prompt = num(s.prompt, inp + cr + cw);
         const denom = inp + cr + cw || prompt;
-        steps[i] = { index: i + 1, prompt, delta: num(s.delta, 0), cacheRead: cr, cachePct: denom > 0 ? Math.round((cr / denom) * 100) : 0, primaryCat: s.primary || "codemode", label: s.label || "" };
+        steps[i] = { messageID: s.messageID, index: i + 1, prompt, delta: num(s.delta, 0), cacheRead: cr, cachePct: denom > 0 ? Math.round((cr / denom) * 100) : 0, primaryCat: s.primary || "codemode", label: s.label || "" };
     }
 
     const w = srv.window || {}, c = srv.cache || {}, cl = c.last || {}, cs = c.session || {};

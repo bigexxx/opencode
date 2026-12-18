@@ -11,6 +11,7 @@ const analyze = require("./analyze");
 const shared = require("./tab_shared");
 const charts = require("./tab_charts");
 const ledger = require("./tab_ledger");
+const request = require("./request");
 
 const {
     LINE,
@@ -66,6 +67,8 @@ function openRawModal(env, sid, item) {
 function newState() {
     return {
         selectedCat: null,
+        estimate: { kind: "idle" },
+        expandedSources: new Set(),
         hover: HOVER_IDLE,
         timeMode: "added", // "added" | "total" | "cache"
         showAllCats: Object.create(null),
@@ -220,6 +223,8 @@ function panel(env, view, props) {
         clearHover(env.state);
         env.state.rawOpening = 0;
         env.state.selectedCat = null;
+        env.state.estimate = { kind: "idle" };
+        env.state.expandedSources.clear();
         env.state.lastLoaded = Object.create(null);
     }
 
@@ -229,6 +234,7 @@ function panel(env, view, props) {
     const pal = palette.resolve(env.Theme);
     const localeId = env.I18n.Locale().id;
     const snap = analyze.load(env, env.state.db, sid, session);
+    const estimate = request.load(env, snap);
     const derived = getDerived(env.state, snap);
 
     const isMobile = props.placement === "mobile";
@@ -257,7 +263,7 @@ function panel(env, view, props) {
 
     // Outer memo short-circuits the entire panel in 1 hit when an update only touched `rawDialog`.
     const outerVer = `${snap.rev}:${refreshErr || ""}:${pal.key}:${localeId}:${isMobile ? 1 : 0}:${padX}:${innerW}:${sel || ""}:${hov || ""}:${timeMode}:${env.state.showAllRev}:${rawOpen ? 1 : 0}:${rawOpening ? 1 : 0}:${exporting ? 1 : 0}:${sheenImg || 0}:${hatchImg || 0}:${dotImg || 0}:${totalImg || 0}`;
-    const contentNode = view.Memo("ctx-panel-content", outerVer, () => {
+    const contentNode = view.Memo("ctx-panel-content", `${outerVer}:${estimate.kind}:${Array.from(env.state.expandedSources).join(",")}`, () => {
         const { smallSet, showCache, cacheLow } = derived;
         const focusKey = hov || sel;
         const cacheActive = timeMode === "cache";
@@ -457,6 +463,9 @@ function panel(env, view, props) {
                         )
                     )
                 );
+            }
+            if (estimate.kind === "ready") {
+                body.push(request.breakdown(env, view, estimate, localeId));
             }
             if (showMap) {
                 body.push(charts.buildMap(env, view, pal, localeId, snap, innerW, smallSet, sel, hov, sheenImg, hatchImg));
