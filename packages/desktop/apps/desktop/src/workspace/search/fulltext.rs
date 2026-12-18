@@ -5,6 +5,7 @@ pub use opencode_feature_workspace_tools::fulltext::*;
 
 #[cfg(feature = "perf-monitor")]
 use std::collections::HashSet;
+#[cfg(feature = "perf-monitor")]
 use std::sync::Arc;
 
 use opencode_kit::model::{Project, SessionInfo};
@@ -67,7 +68,7 @@ impl FulltextHost for App {
             Surface::Palette if self.kernel.slots.get(&crate::switcher::SWITCHER).is_open() && self.kernel.slots.get(&crate::switcher::SWITCHER).mode != crate::switcher::SwitcherMode::Commands => {
                 self.kernel.slots.get(&crate::switcher::SWITCHER).query()
             }
-            Surface::Home if self.home_search_open() => self.search.text.as_str(),
+            Surface::Home if self.home_search_open() || (self.route == crate::Route::Home && self.settings.home_search()) => self.search.text.as_str(),
             _ => "",
         }
     }
@@ -123,9 +124,5 @@ impl App {
 
     pub(crate) fn fulltext_rows(&self, which: Surface) -> &[Row] {
         opencode_feature_workspace_tools::fulltext::fulltext_rows(self, which)
-    }
-
-    pub(crate) fn fulltext_row(&self, which: Surface, id: &str) -> Option<(Arc<[Row]>, usize)> {
-        opencode_feature_workspace_tools::fulltext::fulltext_row(self, which, id)
     }
 }

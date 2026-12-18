@@ -1,6 +1,6 @@
 //! Session search from Home (`home/sessions/search.ts`, `home/sessions/view.tsx`):
 //! - ⌘F on Home (and ⌘B opening Home from a session) focuses Home's session search.
-//! - Typing filters Home's sessions by title and project name, and looks up a pasted `ses_…` id
+//! - Typing searches session titles, messages and project names, and looks up a pasted `ses_…` id
 //!   on the focused server (`GET /api/session/:id`), which heads the results while it's found.
 //! - ↑ / ↓ step through matching rows, ↩ opens the highlighted session, Esc clears and blurs; a
 //!   press outside the search clears it too, while Tab only moves focus on.
@@ -136,7 +136,7 @@ pub struct HomeSearch {
     lookup: Latest<(Attempt, Option<SessionInfo>)>,
     /// Scoped session fetch for the selected Home project (`projectSessionsQuery`).
     pub project_sessions: crate::home_project_sessions::ProjectSessions,
-    /// Debounced server-side title search across all sessions (`homeSessionSearchQuery`, `opencode#68892`).
+    /// Debounced server-side search across session history.
     pub remote_search: crate::remote_search::RemoteSearch,
 }
 
@@ -294,8 +294,7 @@ pub fn home_sessions<'a>(host: &'a dyn HomeSearchHost, selected: Option<&Project
     home_roots(host, selected).filter(|s| !is_automation(&s.title)).take(HOME_SESSION_LIMIT).collect()
 }
 
-/// The search panel's results (`search.ts`): sessions whose `"{title} {project}"` holds the
-/// trimmed query, after the session a typed id found when it isn't one of them.
+/// Server order first, then local title, project and offline matches.
 pub fn home_search_results<'a>(host: &'a dyn HomeSearchHost, selected: Option<&Project>) -> Vec<&'a SessionInfo> {
     let q = host.search_input().text.trim();
     if q.is_empty() {
@@ -308,29 +307,22 @@ pub fn home_search_results<'a>(host: &'a dyn HomeSearchHost, selected: Option<&P
     let project_id = selected.map(|p| p.id.as_str());
     // Multiple non-git folders share `id == "global"`: fetch a wider slice before directory filtering.
     let limit = if project_id == Some("global") { 200 } else { 50 };
-    let mut records: Vec<&'a SessionInfo> = host
+    let mut records: Vec<&'a SessionInfo> = host.home_search().remote_search.results_for(&scope, archived, q)
+        .iter()
+        .map(|r| host.search_session(&r.session.id).unwrap_or(&r.session))
+        .filter(|s| (archived || !s.is_archived()) && selected.is_none_or(|proj| host.session_in_project(s, proj)))
+        .collect();
+    for s in host
         .find_home_sessions(project_id, q, limit)
         .into_iter()
         .filter(|(score, _, _)| *score >= opencode_search::SUBSTRING)
         .filter_map(|(_, _, id)| host.search_session(&id))
         .filter(|s| (archived || !s.is_archived()) && selected.is_none_or(|proj| host.session_in_project(s, proj)))
-        .take(50)
-        .collect();
-    // Merge server title matches (`homeSessionSearchQuery`, `opencode#68892`) through the live
-    // store so renames/archives/deletes reflect immediately while placeholder data is filtered.
-    for remote in host.home_search().remote_search.results_for(&scope, archived) {
+    {
         if records.len() >= 50 {
             break;
         }
-        let s = host.search_session(&remote.id).unwrap_or(remote);
-        let project_name = host.project_for_session(s).map_or("", |p| p.name.as_str());
-        let matches_text = fold.fold(&s.title).contains(&needle)
-            || (!project_name.is_empty() && fold.fold(project_name).contains(&needle));
-        if (archived || !s.is_archived())
-            && !records.iter().any(|r| r.id == s.id)
-            && selected.is_none_or(|proj| host.session_in_project(s, proj))
-            && matches_text
-        {
+        if !records.iter().any(|r| r.id == s.id) {
             records.push(s);
         }
     }
@@ -353,6 +345,7 @@ pub fn home_search_results<'a>(host: &'a dyn HomeSearchHost, selected: Option<&P
     for r in host.fulltext_home_rows() {
         if !records.iter().any(|s| s.id == r.session)
             && let Some(s) = host.search_session(&r.session).or(r.fallback.as_ref())
+            && (archived || !s.is_archived())
             && selected.is_none_or(|proj| host.session_in_project(s, proj))
         {
             records.push(s);
@@ -378,14 +371,28 @@ pub fn home_roots<'a>(host: &'a dyn HomeSearchHost, selected: Option<&Project>) 
         .filter(move |ses| !ses.is_archived() && selected.as_ref().is_none_or(|proj| host.session_in_project(ses, proj)))
 }
 
-/// Opens result `id`, closing the search; a session only its messages matched opens with Find
-/// on the query at what matched.
+/// Resolve the target before clearing the search, including for a click on the excerpt itself.
 pub fn open_home_result(host: &mut dyn HomeSearchHost, id: &str, tx: &mut Tx) {
     let q = host.search_input().text.trim().to_owned();
-    let found = crate::fulltext::found_message_in_rows(host.fulltext_home_rows(), host.session(id), id, &q);
+    let hs = host.home_search();
+    let context = hs.remote_search.context(id, &q).cloned();
+    if host.session(id).is_none()
+        && let Some(info) = hs.search.exact().filter(|s| s.id == id)
+            .or_else(|| hs.remote_search.session(id))
+            .or_else(|| hs.project_sessions.session(id)).cloned()
+    {
+        host.push_session(info);
+    }
+    let local = (!q.is_empty() && context.is_none()).then(|| {
+        crate::fulltext::found_message_in_rows(host.fulltext_home_rows(), host.session(id), id, &q)
+    }).flatten();
     clear_home_search(host, false, tx);
-    host.open_session(id, tx);
-    if let Some(message) = found {
+    host.open_session(context.as_ref().map_or(id, |c| c.session.as_ref()), tx);
+    if let Some(hit) = context {
+        if let Some(message) = &hit.message {
+            host.open_find_at(hit.find_text(&q), message, tx);
+        }
+    } else if let Some(message) = local {
         host.open_find_at(&q, &message, tx);
     }
 }
@@ -427,17 +434,6 @@ pub fn home_search_key(host: &mut dyn HomeSearchHost, ev: &KeyEvent, tx: &mut Tx
         let selected = host.home_selected().cloned();
         let first = home_search_results(host, selected.as_ref()).first().map(|s| s.id.clone());
         if let Some(id) = first {
-            if host.session(&id).is_none()
-                && let Some(ses) = host
-                    .home_search()
-                    .search
-                    .exact()
-                    .filter(|s| s.id == id)
-                    .or_else(|| host.home_search().remote_search.session(&id))
-                    .cloned()
-            {
-                host.push_session(ses);
-            }
             open_home_result(host, &id, tx);
             return true;
         }
@@ -459,17 +455,6 @@ pub fn home_search_key(host: &mut dyn HomeSearchHost, ev: &KeyEvent, tx: &mut Tx
             }
             Key::Enter if !m.shift => {
                 if let Some(id) = home_search_active(host, &ids) {
-                    if host.session(&id).is_none()
-                        && let Some(ses) = host
-                            .home_search()
-                            .search
-                            .exact()
-                            .filter(|s| s.id == id)
-                            .or_else(|| host.home_search().remote_search.session(&id))
-                            .cloned()
-                    {
-                        host.push_session(ses);
-                    }
                     open_home_result(host, &id, tx);
                 }
                 return true;

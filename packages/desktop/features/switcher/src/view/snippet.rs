@@ -35,17 +35,28 @@ impl SnippetQuery {
     }
 }
 
-/// The full text row a session's palette row shows under its title: when its messages matched
-/// and its title doesn't hold the query.
-pub(super) fn snippet<'a>(e: &Entry, sq: Option<&SnippetQuery>, fulltext: &'a [FullTextRow]) -> Option<&'a FullTextRow> {
+#[derive(Clone, Copy)]
+pub(super) struct Preview<'a> {
+    pub kind: FullTextKind,
+    pub snippet: &'a Snippet,
+    pub more: usize,
+}
+
+/// Prefer the server's excerpt even when the title also matched.
+pub(super) fn snippet<'a>(e: &'a Entry, sq: Option<&SnippetQuery>, fulltext: &'a [FullTextRow]) -> Option<Preview<'a>> {
+    if let Some(hit) = &e.context {
+        return Some(Preview { kind: hit.kind, snippet: &hit.snippet, more: hit.more });
+    }
     let sq = sq?;
     let Action::Session(id) = &e.action else { return None };
     let found = fulltext.iter().find(|r| r.session == *id)?;
-    (!sq.fold.fold(&e.title).contains(&sq.folded)).then_some(found)
+    (!sq.fold.fold(&e.title).contains(&sq.folded)).then_some(Preview {
+        kind: found.kind, snippet: &found.snippet, more: found.more,
+    })
 }
 
-/// A full text row's line of context (`UI_SMALL`, `text-faint`): what matched in the accent, an
-/// ellipsis where it was cut, "Draft" before a draft's, and the session's other matches as "+n"
+/// A full text row's line of context: what matched in the accent, an
+/// ellipsis where it was cut, the source, and the session's other matches as "+n"
 /// at its end, in the age's figures. Too long, it fades out before the "+n".
 pub fn snippet_line(p: &Pal, r: &FullTextRow) -> El {
     snippet_line_parts(p, r.kind, &r.snippet, r.more)
@@ -57,10 +68,18 @@ pub fn snippet_line_parts(p: &Pal, kind: FullTextKind, snippet: &Snippet, more: 
     let (body, spans) = context_text(snippet);
     let spans: Vec<Span> = spans.into_iter().map(|(start, end)| Span::new(start, end).color(p.accent)).collect();
     let mut line = row().key("snippet").w_full().min_w(0.0).h(LINE_H).gap(6.0).center_y();
-    if kind == FullTextKind::Draft {
-        line = line.child(text(t!("rune.search.draft")).key("kind").font(UI_SMALL).color(p.muted));
+    let label = match kind {
+        FullTextKind::Draft => Some(t!("rune.search.draft")),
+        FullTextKind::UserPrompt => Some(t!("ui.promptInput.label")),
+        FullTextKind::AssistantReply => Some(t!("ui.sessionTurn.summary.response")),
+        FullTextKind::Subagent => Some(t!("rune.session.chip.subagent")),
+        FullTextKind::Summary => Some(t!("ui.messagePart.compaction.done")),
+        _ => None,
+    };
+    if let Some(label) = label {
+        line = line.child(text(label).key("kind").font(UI_SMALL).color(p.faint));
     }
-    line = line.child(text(body).key("context").font(UI_SMALL).color(p.faint).spans(spans).truncate_fade().grow(1.0).shrink().min_w(0.0).dir(Direction::Auto));
+    line = line.child(text(body).key("context").font(UI_SMALL).color(p.muted).spans(spans).truncate_fade().grow(1.0).shrink().min_w(0.0).dir(Direction::Auto));
     if more > 0 {
         line = line.child(text(format!("+{more}")).key("more").ml(2.0).font(META).color(p.muted));
     }

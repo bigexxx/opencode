@@ -1,27 +1,19 @@
-//! Debounced server-side title search for Home's session search
-//! (`packages/app/src/home/sessions/{queries,search-machine,search}.ts`, `opencode#68892`):
-//! queries `GET /api/session?parentID=null&search=<query>&archived=<bool>&limit=50` (scoped to
-//! the selected project's directories or the whole server) so sessions older than the bounded
-//! local index are still found from Home.
-
+//! Home searches the selected project's directories, or the whole server.
+//! Only the current request can supply excerpts or navigation targets.
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use opencode_kit::client::Server;
 use opencode_kit::model::SessionInfo;
 use opencode_kit::servers::ServerKey;
-use opencode_search::query::percent_encode;
+use opencode_kit::session_search::{Context, ResultRow};
 use rune::machine::{Attempt, Seq};
 use rune::{Latest, Waker};
 
 use crate::home_search::looks_like_session_id;
 
-/// Maximum title matches requested per directory / archived page (`HOME_SESSION_SEARCH_LIMIT`).
-pub const HOME_SESSION_SEARCH_LIMIT: usize = 50;
+const DEBOUNCE: f64 = 0.150;
 
-/// Pause after typing before querying the server (`HOME_SESSION_SEARCH_DEBOUNCE_MS = 150`).
-pub const HOME_SESSION_SEARCH_DEBOUNCE: f64 = 0.150;
-
-/// Scope for one remote Home session search.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteTarget {
     pub server: ServerKey,
@@ -30,41 +22,70 @@ pub struct RemoteTarget {
     pub archived: bool,
 }
 
-/// Debounced background server title search with placeholder retention across keystrokes on the
-/// same `(scope, archived)`.
-pub struct RemoteSearch {
-    target: Option<RemoteTarget>,
-    connected: bool,
-    /// Latest trimmed query synced from the input.
+struct Request {
+    target: RemoteTarget,
     query: String,
-    /// Query last dispatched to the server (`HomeSessionSearchState.remote`).
-    dispatched: String,
-    /// App-clock deadline when the debounce pause expires.
-    due: Option<f64>,
-    /// Currently in-flight server search attempt.
-    in_flight: Option<Attempt>,
-    /// `(scope, archived)` that `results` belong to (placeholder data stays while these match).
-    results_key: Option<(String, bool)>,
-    results: Vec<SessionInfo>,
-    seq: Seq,
-    worker: Latest<(Attempt, Option<Vec<SessionInfo>>)>,
 }
 
-impl Default for RemoteSearch {
-    fn default() -> Self {
-        Self {
-            target: None,
-            connected: false,
-            query: String::new(),
-            dispatched: String::new(),
-            due: None,
-            in_flight: None,
-            results_key: None,
-            results: Vec::new(),
-            seq: Seq::default(),
-            worker: Latest::default(),
+#[derive(Default)]
+enum State {
+    #[default]
+    Idle,
+    Waiting(Request, f64),
+    Loading(Request, Attempt),
+    Ready(Request, Vec<ResultRow>),
+    Failed(Request),
+}
+
+enum Event {
+    Start(Request, f64),
+    Dispatch(Attempt),
+    Answer(Attempt, Option<Vec<ResultRow>>),
+    Clear,
+}
+
+enum Effect {
+    Cancel,
+    Fetch,
+}
+
+impl State {
+    fn request(&self) -> Option<&Request> {
+        match self {
+            Self::Idle => None,
+            Self::Waiting(r, _) | Self::Loading(r, _) | Self::Ready(r, _) | Self::Failed(r) => Some(r),
         }
     }
+
+    fn step(&mut self, event: Event) -> Option<Effect> {
+        let previous = std::mem::take(self);
+        match (previous, event) {
+            (old, Event::Start(request, now)) => {
+                *self = Self::Waiting(request, now + DEBOUNCE);
+                return matches!(old, Self::Loading(..)).then_some(Effect::Cancel);
+            }
+            (Self::Waiting(request, _), Event::Dispatch(attempt)) => {
+                *self = Self::Loading(request, attempt);
+                return Some(Effect::Fetch);
+            }
+            (Self::Loading(request, expected), Event::Answer(attempt, rows)) if expected == attempt => {
+                *self = match rows {
+                    Some(rows) => Self::Ready(request, rows),
+                    None => Self::Failed(request),
+                };
+            }
+            (old, Event::Clear) => return matches!(old, Self::Loading(..)).then_some(Effect::Cancel),
+            (old, _) => *self = old,
+        }
+        None
+    }
+}
+
+#[derive(Default)]
+pub struct RemoteSearch {
+    state: State,
+    seq: Seq,
+    worker: Latest<(Attempt, Option<Vec<ResultRow>>)>,
 }
 
 impl RemoteSearch {
@@ -72,299 +93,163 @@ impl RemoteSearch {
         self.worker = Latest::new(waker);
     }
 
-    pub fn take_ready(&self) -> Option<(Attempt, Option<Vec<SessionInfo>>)> {
-        self.worker.take()
-    }
-
     pub fn due(&self) -> Option<f64> {
-        self.due
+        match self.state {
+            State::Waiting(_, due) => Some(due),
+            _ => None,
+        }
     }
 
-    /// True while a non-empty non-ID query is waiting out its debounce pause or fetching from the
-    /// server (`selectSearchRemotePending || remote.isFetching`, `opencode#68892`).
     pub fn pending(&self, query: &str) -> bool {
-        let q = query.trim();
-        !q.is_empty()
-            && !looks_like_session_id(q)
-            && self.connected
-            && (q != self.dispatched || self.in_flight.is_some())
+        matches!(&self.state, State::Waiting(r, _) | State::Loading(r, _) if r.query == query)
     }
 
-    /// Approximate heap bytes retained by Home's remote title-search cache (`target`, query
-    /// buffers, `results_key`, and `results` capacity), deduplicating shared session interner
-    /// handles via `seen_bytes`.
     pub fn estimated_bytes(
         &self,
-        seen_bytes: &mut HashSet<usize>,
+        seen: &mut HashSet<usize>,
         session_bytes: fn(&SessionInfo, &mut HashSet<usize>) -> usize,
     ) -> usize {
-        let mut total = self
-            .query
-            .capacity()
-            .saturating_add(self.dispatched.capacity())
-            .saturating_add(self.results_key.as_ref().map_or(0, |(s, _)| s.capacity()))
-            .saturating_add(self.results.capacity().saturating_mul(size_of::<SessionInfo>()));
-        if let Some(target) = &self.target {
-            total = total.saturating_add(target.scope.capacity());
-            if let Some(dirs) = &target.directories {
-                total = total.saturating_add(dirs.capacity().saturating_mul(size_of::<String>()));
-                for dir in dirs {
-                    total = total.saturating_add(dir.capacity());
-                }
-            }
+        let Some(r) = self.state.request() else { return 0 };
+        let mut total = r.query.capacity() + r.target.scope.capacity();
+        if let Some(dirs) = &r.target.directories {
+            total += dirs.capacity() * size_of::<String>() + dirs.iter().map(String::capacity).sum::<usize>();
         }
-        for s in &self.results {
-            total = total.saturating_add(session_bytes(s, seen_bytes));
+        if let State::Ready(_, rows) = &self.state {
+            total += rows.capacity() * size_of::<ResultRow>();
+            for row in rows {
+                total += session_bytes(&row.session, seen) + row.context.as_ref().map_or(0, |c| c.estimated_bytes());
+            }
         }
         total
     }
 
-    /// Server title matches for `(scope, archived)`, kept across keystrokes on the same scope
-    /// until replacement matches arrive.
-    pub fn results_for(&self, scope: &str, archived: bool) -> &[SessionInfo] {
-        match &self.results_key {
-            Some((s, a)) if s == scope && *a == archived => &self.results,
+    pub fn results_for(&self, scope: &str, archived: bool, query: &str) -> &[ResultRow] {
+        match &self.state {
+            State::Ready(r, rows) if r.target.scope == scope && r.target.archived == archived && r.query == query => rows,
             _ => &[],
         }
     }
 
     pub fn session(&self, id: &str) -> Option<&SessionInfo> {
-        self.results.iter().find(|s| s.id == id)
+        let State::Ready(_, rows) = &self.state else { return None };
+        rows.iter().find(|r| r.session.id == id).map(|r| &r.session)
+    }
+
+    pub fn context(&self, id: &str, query: &str) -> Option<&Arc<Context>> {
+        let State::Ready(r, rows) = &self.state else { return None };
+        if r.query != query {
+            return None;
+        }
+        rows.iter().find(|r| r.session.id == id)?.context.as_ref()
     }
 
     pub fn affects(&self, server: &ServerKey) -> bool {
-        self.target.as_ref().is_some_and(|t| t.server == *server)
+        self.state.request().is_some_and(|r| r.target.server == *server)
     }
 
-    /// Removes `ids` locally from cached remote matches on `server`.
     pub fn remove(&mut self, server: &ServerKey, ids: &[String]) -> bool {
-        if ids.is_empty() || !self.affects(server) {
+        let State::Ready(r, rows) = &mut self.state else { return false };
+        if r.target.server != *server {
             return false;
         }
-        let before = self.results.len();
-        self.results.retain(|s| !ids.iter().any(|id| id == &s.id));
-        self.results.len() != before
+        let before = rows.len();
+        rows.retain(|row| !ids.iter().any(|id| row.session.id == *id));
+        before != rows.len()
     }
 
-    /// Updates a cached remote match's title in place on `server`.
     pub fn rename(&mut self, server: &ServerKey, id: &str, title: &str) -> bool {
-        if !self.affects(server) {
-            return false;
-        }
-        if let Some(s) = self.results.iter_mut().find(|s| s.id == id)
-            && &*s.title != title
+        if let State::Ready(r, rows) = &mut self.state
+            && r.target.server == *server
+            && let Some(row) = rows.iter_mut().find(|row| row.session.id == id)
+            && &*row.session.title != title
         {
-            s.title = Box::from(title);
+            row.session.title = title.into();
             return true;
         }
         false
     }
 
     pub fn needs_clear(&self) -> bool {
-        !self.query.is_empty()
-            || !self.dispatched.is_empty()
-            || self.due.is_some()
-            || self.in_flight.is_some()
-            || !self.results.is_empty()
-            || self.results_key.is_some()
+        !matches!(self.state, State::Idle)
     }
 
     pub fn clear(&mut self) {
-        if self.in_flight.take().is_some() {
+        if let Some(Effect::Cancel) = self.state.step(Event::Clear) {
             self.worker.cancel();
         }
-        self.query.clear();
-        if self.query.capacity() > 4096 {
-            self.query.shrink_to(512);
-        }
-        self.dispatched.clear();
-        if self.dispatched.capacity() > 4096 {
-            self.dispatched.shrink_to(512);
-        }
-        self.due = None;
-        self.results.clear();
-        self.results_key = None;
     }
 
-    /// True when `poll_with` would change state, start/cancel work, or arm a timer.
+    pub fn take_ready(&self) -> Option<(Attempt, Option<Vec<ResultRow>>)> {
+        self.worker.take()
+    }
+
     pub fn needs_sync(&self, query: &str, target: &RemoteTarget, connected: bool, now: f64) -> bool {
-        let active = !query.is_empty() && !looks_like_session_id(query);
-        if !active {
+        if !connected || query.is_empty() || looks_like_session_id(query) {
             return self.needs_clear();
         }
-        if self.query != query || self.target.as_ref() != Some(target) || self.connected != connected {
-            return true;
-        }
-        self.due.is_some_and(|d| now + 1e-9 >= d)
+        self.state.request().is_none_or(|r| r.query != query || r.target != *target)
+            || self.due().is_some_and(|due| now + 1e-9 >= due)
     }
 
-    /// Advances debounce, scope changes, and in-flight worker completion. Returns `true` when
-    /// visible results or loading state changed.
     pub fn poll_with(
         &mut self,
-        fetched: Option<(Attempt, Option<Vec<SessionInfo>>)>,
+        fetched: Option<(Attempt, Option<Vec<ResultRow>>)>,
         query: &str,
         target: RemoteTarget,
         connected: bool,
         server: Option<Server>,
         now: f64,
     ) -> bool {
-        let mut changed = false;
-        if let Some((attempt, sessions)) = fetched
-            && self.in_flight == Some(attempt)
-        {
-            self.in_flight = None;
-            if let Some(list) = sessions {
-                self.results = list;
-                self.results_key = self.target.as_ref().map(|t| (t.scope.clone(), t.archived));
-            }
-            changed = true;
-        }
-
-        let active = !query.is_empty() && !looks_like_session_id(query);
-        if !active {
-            if self.needs_clear() {
-                self.clear();
-                changed = true;
-            }
-            self.target = Some(target);
-            self.connected = connected;
-            return changed;
-        }
-
-        let same_placeholder = self.results_key.as_ref().is_some_and(|(s, a)| *s == target.scope && *a == target.archived);
-        let scope_changed = self.target.as_ref() != Some(&target);
-        let query_changed = self.query != query;
-        let reconnected = connected && !self.connected;
-        let disconnected = !connected && self.connected;
-
-        self.target = Some(target.clone());
-        self.connected = connected;
-        query.clone_into(&mut self.query);
-        if self.query.capacity() > 4096 && self.query.len() < 512 {
-            self.query.shrink_to(512);
-        }
-
-        if !same_placeholder && (!self.results.is_empty() || self.results_key.is_some()) {
-            self.results.clear();
-            self.results_key = None;
-            changed = true;
-        }
-
-        if disconnected {
-            if self.in_flight.take().is_some() {
+        let Some(server) = server.filter(|_| connected && !query.is_empty() && !looks_like_session_id(query)) else {
+            self.clear();
+            return true;
+        };
+        if self.state.request().is_none_or(|r| r.query != query || r.target != target) {
+            let request = Request { query: query.to_owned(), target };
+            if let Some(Effect::Cancel) = self.state.step(Event::Start(request, now)) {
                 self.worker.cancel();
-                changed = true;
             }
-            self.due = None;
-            return changed;
+            return true;
         }
-
-        if scope_changed {
-            if self.in_flight.take().is_some() {
-                self.worker.cancel();
-                changed = true;
-            }
-            self.dispatched.clear();
-            if connected {
-                self.due = Some(now + HOME_SESSION_SEARCH_DEBOUNCE);
-                changed = true;
-            }
-        } else if (query_changed || reconnected) && connected && self.query != self.dispatched {
-            self.due = Some(now + HOME_SESSION_SEARCH_DEBOUNCE);
-            changed = true;
+        if let Some((attempt, rows)) = fetched {
+            self.state.step(Event::Answer(attempt, rows));
         }
-
-        if connected
-            && let Some(due) = self.due
-            && now + 1e-9 >= due
-        {
-            self.due = None;
-            if let Some(srv) = server
-                && self.query != self.dispatched
-            {
-                let attempt = self.seq.next();
-                self.dispatched.clone_from(&self.query);
-                if self.dispatched.capacity() > 4096 && self.dispatched.len() < 512 {
-                    self.dispatched.shrink_to(512);
-                }
-                self.in_flight = Some(attempt);
-                let req = (self.query.clone(), target.directories, target.archived);
-                self.worker.request(req, move |(q, dirs, archived)| {
-                    (attempt, fetch_remote_search(&srv, &q, dirs.as_deref(), archived))
-                });
-                changed = true;
+        if self.due().is_some_and(|due| now + 1e-9 >= due) {
+            let attempt = self.seq.next();
+            if let Some(Effect::Fetch) = self.state.step(Event::Dispatch(attempt)) {
+                self.worker.request(query.to_owned(), move |q| (attempt, fetch(&server, &q, target)));
             }
         }
-
-        changed
+        true
     }
 }
 
-fn fetch_search_page(server: &Server, query: &str, dir: Option<&str>, archived: bool) -> Option<Vec<SessionInfo>> {
-    let mut path = format!(
-        "/api/session?parentID=null&search={}&archived={}&limit={HOME_SESSION_SEARCH_LIMIT}",
-        percent_encode(query),
-        if archived { "true" } else { "false" },
-    );
-    if let Some(d) = dir {
-        path.push_str("&directory=");
-        path.push_str(&percent_encode(d));
+fn fetch(server: &Server, query: &str, target: RemoteTarget) -> Option<Vec<ResultRow>> {
+    let dirs = target.directories.as_deref().unwrap_or_default();
+    if !target.archived && dirs.len() <= 1 {
+        return server.search_sessions(query, dirs.first().map(String::as_str), false).ok();
     }
-    server
-        .fetch_sessions(&path)
-        .ok()
-        .map(|sessions| sessions.into_iter().filter(|s| s.parent.is_none()).collect())
-}
-
-/// Fetches server title matches across selected project directories (or the whole server) and
-/// active / archived pages concurrently on native (`searchHomeSessions`, `opencode#68892`).
-fn fetch_remote_search(
-    server: &Server,
-    query: &str,
-    dirs: Option<&[String]>,
-    archived: bool,
-) -> Option<Vec<SessionInfo>> {
-    let scopes: Vec<Option<&str>> = match dirs {
-        Some(ds) if !ds.is_empty() => ds.iter().map(|d| Some(d.as_str())).collect(),
-        _ => vec![None],
-    };
-    let pages: &[bool] = if archived { &[false, true] } else { &[false] };
-    let requests: Vec<(Option<&str>, bool)> =
-        scopes.into_iter().flat_map(|dir| pages.iter().map(move |&a| (dir, a))).collect();
-
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let mut any_ok = false;
-
-    let mut collect = |res: Option<Vec<SessionInfo>>| {
-        if let Some(list) = res {
-            any_ok = true;
-            for s in list {
-                if seen.insert(s.id.clone()) {
-                    out.push(s);
-                }
-            }
-        }
-    };
-
+    let scopes: Vec<_> = if dirs.is_empty() { vec![None] } else { dirs.iter().map(|d| Some(d.as_str())).collect() };
+    let pages: &[bool] = if target.archived { &[false, true] } else { &[false] };
+    let requests = pages.iter().flat_map(|&archived| scopes.iter().map(move |&dir| (dir, archived)));
+    let page = |(dir, archived)| server.search_sessions(query, dir, archived).ok();
     #[cfg(not(target_arch = "wasm32"))]
-    if requests.len() > 1 {
-        let results: Vec<Option<Vec<SessionInfo>>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = requests
-                .into_iter()
-                .map(|(dir, a)| scope.spawn(move || fetch_search_page(server, query, dir, a)))
-                .collect();
-            handles.into_iter().map(|h| h.join().ok().flatten()).collect()
-        });
-        for res in results {
-            collect(res);
-        }
-        return any_ok.then_some(out);
+    let answers = std::thread::scope(|scope| {
+        let jobs: Vec<_> = requests.map(|request| scope.spawn(move || page(request))).collect();
+        jobs.into_iter().filter_map(|j| j.join().ok().flatten()).collect::<Vec<_>>()
+    });
+    #[cfg(target_arch = "wasm32")]
+    let answers: Vec<_> = requests.filter_map(page).collect();
+    if answers.is_empty() {
+        return None;
     }
-
-    for (dir, a) in requests {
-        collect(fetch_search_page(server, query, dir, a));
-    }
-    any_ok.then_some(out)
+    let mut seen = HashSet::new();
+    Some(
+        answers
+            .into_iter()
+            .flatten()
+            .filter(|r| r.session.parent.is_none() && seen.insert(r.session.id.clone()))
+            .take(50)
+            .collect(),
+    )
 }

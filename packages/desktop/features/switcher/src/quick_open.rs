@@ -70,6 +70,8 @@ fn entry(server: &ServerKey, tag: Option<&str>, p: &Project) -> Entry {
         chord: None,
         group: t!("palette.group.projects"),
         updated: None,
+        rank: None,
+        context: None,
         open: false,
         archived: false,
     }

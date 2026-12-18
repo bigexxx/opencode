@@ -171,15 +171,17 @@ pub(super) fn list_row(
             None => {
                 r = r.pointer_buttons([rune::PointerButton::Middle]).on_press(move |s: &mut App, tx: &mut Tx| {
                     if s.session(&id).is_none()
-                        && let Some(ses) = s.kernel.slots.get(&crate::home_search::HOME_SEARCH).project_sessions.session(&id).cloned()
+                        && let Some(ses) = {
+                            let hs = s.kernel.slots.get(&crate::home_search::HOME_SEARCH);
+                            hs.project_sessions.session(&id).or_else(|| hs.remote_search.session(&id)).cloned()
+                        }
                     {
                         s.sessions.push(ses);
                     }
                     if opens_in_background(tx) {
                         return s.open_in_background(&id);
                     }
-                    s.clear_home_search(false, tx);
-                    s.open(&id, tx);
+                    s.open_home_result(&id, tx);
                 });
                 parts.labels
             }

@@ -64,6 +64,8 @@ pub struct Entry {
     pub chord: Option<Chord>,
     pub group: &'static str,
     pub updated: Option<i64>,
+    pub rank: Option<usize>,
+    pub context: Option<Arc<opencode_kit::session_search::Context>>,
     /// The session is open as a tab.
     pub open: bool,
     /// The session is archived: its row dims (`shell/commands/dialog.tsx:261`, `:267`).
@@ -260,7 +262,9 @@ pub fn rank(entries: Vec<Entry>) -> Vec<Entry> {
         Action::Setting(_) => 3,
         Action::File(_) => 4,
     };
-    let sessions = |a: &Entry, b: &Entry| if kind(a) == 2 && kind(b) == 2 { b.open.cmp(&a.open).then(b.updated.cmp(&a.updated)) } else { std::cmp::Ordering::Equal };
+    let sessions = |a: &Entry, b: &Entry| if kind(a) == 2 && kind(b) == 2 {
+        cmp_rank(a, b).then(b.open.cmp(&a.open)).then(b.updated.cmp(&a.updated))
+    } else { std::cmp::Ordering::Equal };
     let mut indexed: Vec<(usize, Entry)> = entries.into_iter().enumerate().collect();
     indexed.sort_unstable_by(|(ia, a), (ib, b)| kind(a).cmp(&kind(b)).then_with(|| sessions(a, b)).then_with(|| ia.cmp(ib)));
     indexed.into_iter().map(|(_, e)| e).collect()
@@ -525,7 +529,11 @@ fn every_server(host: &dyn SwitcherHost, q: &str, group: &'static str, listed: L
 }
 
 fn cmp_updated_desc((ia, a): &(usize, Entry), (ib, b): &(usize, Entry)) -> std::cmp::Ordering {
-    b.updated.cmp(&a.updated).then_with(|| ia.cmp(ib))
+    cmp_rank(a, b).then(b.updated.cmp(&a.updated)).then_with(|| ia.cmp(ib))
+}
+
+fn cmp_rank(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    a.rank.unwrap_or(usize::MAX).cmp(&b.rank.unwrap_or(usize::MAX))
 }
 
 /// The session search's rows: every server's, newest first, or the first few with no query.
@@ -615,5 +623,5 @@ fn file_entry(path: String) -> Entry {
 
 /// A row with no project, chord or time that isn't an open or archived session.
 fn row(key: String, action: Action, title: String, description: String, group: &'static str) -> Entry {
-    Entry { key, action, title, project: String::new(), description, hint: None, chord: None, group, updated: None, open: false, archived: false }
+    Entry { key, action, title, project: String::new(), description, hint: None, chord: None, group, updated: None, open: false, archived: false, rank: None, context: None }
 }

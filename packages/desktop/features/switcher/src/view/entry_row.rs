@@ -9,7 +9,7 @@ use rune::{Color, Direction, El, PointerEvent, Spring, Transition, Tx, col, icon
 use rune_theme_opencode::file_icons;
 
 use super::parts::{command_keys, project_of, row_button, session_parts};
-use super::snippet::{LINE_H, SNIPPET_GAP, SNIPPET_H, SNIPPET_PAD, SnippetQuery, snippet, snippet_line};
+use super::snippet::{LINE_H, SNIPPET_GAP, SNIPPET_H, SNIPPET_PAD, SnippetQuery, snippet, snippet_line_parts};
 use super::{entry_height, highlighted, stacked, width_in};
 use crate::entries::{Action, Entry};
 use crate::{FullTextRow, SwitcherHost};
@@ -104,7 +104,7 @@ fn entry_row_shell(
     // the ring at the end), and the line of context starts under the title, its "+n" under the
     // age. A reader hears what matched with the row.
     let title_line = ends(row().key("line").w_full().h(LINE_H).gap(8.0).center_y().child(main));
-    let context = snippet_line(p, found).pl(indent).pr(unhide_w);
+    let context = snippet_line_parts(p, found.kind, found.snippet, found.more).pl(indent).pr(unhide_w);
     option_shell(p, e, active, col().h(SNIPPET_H).pt(SNIPPET_PAD).gap(SNIPPET_GAP))
         .description(found.snippet.text.clone())
         .child(title_line)

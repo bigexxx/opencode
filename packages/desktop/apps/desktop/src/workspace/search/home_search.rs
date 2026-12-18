@@ -161,6 +161,42 @@ impl App {
     }
 
     pub fn poll_home_search(&mut self, tx: &mut Tx) -> bool {
+        // With vertical project navigation, the history dialog owns the Home
+        // search worker until it closes. It can point at a parked server.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let crate::projects::home::Browser::History { search, server, project, .. } =
+            &self.kernel.slots.untracked(&crate::projects::HOME_STATE).browser
+        {
+            let query = search.text.trim();
+            let remote = &self.kernel.slots.untracked(&HOME_SEARCH).remote_search;
+            if query.is_empty() && !remote.needs_clear() {
+                return false;
+            }
+            let conn = crate::servers::runtime::live_server_for_key(self, server);
+            let target = opencode_feature_workspace_tools::remote_search::RemoteTarget {
+                server: server.clone(),
+                scope: project.directory.clone(),
+                directories: Some(if server == crate::servers::runtime::active(self) {
+                    self.project_directories(project)
+                } else {
+                    vec![project.directory.clone()]
+                }),
+                archived: false,
+            };
+            let now = tx.clock();
+            let ready = remote.take_ready();
+            if ready.is_none() && !remote.needs_sync(query, &target, conn.is_some(), now) {
+                return false;
+            }
+            let query = query.to_owned();
+            let remote = &mut self.kernel.slots.get_mut(&HOME_SEARCH).remote_search;
+            remote.poll_with(ready, &query, target, conn.is_some(), conn, now);
+            if let Some(due) = remote.due() {
+                tx.wake_at(due);
+            }
+            tx.instant();
+            return true;
+        }
         opencode_feature_workspace_tools::home_search::poll_home_search(self, tx)
     }
 

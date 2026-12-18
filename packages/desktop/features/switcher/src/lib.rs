@@ -249,7 +249,12 @@ pub(crate) enum Restore {
     Idle,
     /// Waiting for the server to unarchive `session` before opening it, carrying any fallback
     /// `SessionInfo` fetched into `loaded` so closing/shrinking `loaded` never loses it.
-    Restoring { session: String, due: f64, fallback: Option<Box<SessionInfo>> },
+    Restoring {
+        session: String,
+        due: f64,
+        fallback: Option<Box<SessionInfo>>,
+        target: Option<(Arc<opencode_kit::session_search::Context>, String)>,
+    },
     /// Dialog closed or timed out while an unarchive request for `session` was still in flight;
     /// retains only that single fallback `SessionInfo` until `restore_replied` lands without
     /// keeping `Switcher::needs_poll()` active.
@@ -300,9 +305,9 @@ pub struct Switcher {
     pub(crate) seq: Seq,
     /// The server's sessions for the query, and the folder's files (`file.searchFiles`), each a
     /// source machine (`search.rs`).
-    pub(crate) sessions: search::Source<()>,
+    pub(crate) sessions: search::Source<servers::Match>,
     pub(crate) files: search::Source<String>,
-    pub(crate) fetch: Latest<Reply<SessionInfo>>,
+    pub(crate) fetch: Latest<Reply<opencode_kit::session_search::ResultRow>>,
     pub(crate) files_fetch: Latest<Reply<String>>,
     /// The fixture's answer to the file query and when it lands (its `find_ms`, as a server's).
     pub(crate) fixture_find: Option<(f64, Reply<String>)>,

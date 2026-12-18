@@ -14,6 +14,8 @@ pub enum Kind {
     Draft,
     UserPrompt,
     AssistantReply,
+    Summary,
+    Subagent,
     Tool,
 }
 
@@ -23,7 +25,7 @@ impl Kind {
             Kind::SessionTitle => 8_000,
             Kind::Draft => 6_500,
             Kind::UserPrompt => 5_000,
-            Kind::AssistantReply => 3_500,
+            Kind::AssistantReply | Kind::Summary | Kind::Subagent => 3_500,
             Kind::Tool => 2_500,
         }
     }
@@ -109,7 +111,7 @@ pub fn rank(hits: &[Hit], query: &str, now_ms: i64, per_session: usize) -> Vec<R
 
 /// A row's line of context: `text` from the body (line breaks as spaces), the query's words
 /// marked in it, and whether it was cut before or after.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Snippet {
     pub text: String,
     pub marks: Vec<Range<usize>>,

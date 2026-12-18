@@ -16,11 +16,40 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use opencode_kit::client::Server;
 use opencode_kit::model::{OptTimestamp, Project, SessionInfo, SharedStr};
 use opencode_kit::servers::ServerKey;
+use opencode_kit::session_search::{Context, ResultRow};
 use opencode_search::query::upsert_latest;
 use rune::{Latest, Tx};
 
 use crate::entries::{Action, Entry, Listed, MATCHES, RECENT_SESSIONS, asks_sessions};
-use crate::{Reply, SwitcherHost, SwitcherMode, clean_dir, encode, is_automation, project_or_dir, search, title_of};
+use crate::{Reply, SwitcherHost, SwitcherMode, clean_dir, is_automation, project_or_dir, search, title_of};
+
+/// Only the current answer holds message text. `loaded` keeps just session metadata.
+pub(crate) struct Match {
+    pub id: SharedStr,
+    pub context: Option<Arc<Context>>,
+}
+
+impl Match {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        self.context.as_ref().map_or(0, |c| c.estimated_bytes())
+    }
+}
+
+pub(crate) fn split(rows: Vec<ResultRow>) -> (Vec<SessionInfo>, Vec<Match>) {
+    rows.into_iter().map(|row| {
+        let hit = Match { id: row.session.id.clone(), context: row.context };
+        (row.session, hit)
+    }).unzip()
+}
+
+impl search::Source<Match> {
+    pub(crate) fn matches_for(&self, query: &str) -> &[Match] {
+        match self {
+            Self::Ready { settled, .. } if !query.is_empty() && settled.query == query => &settled.items,
+            _ => &[],
+        }
+    }
+}
 
 static NEXT_REMOTE_REV: AtomicU64 = AtomicU64::new(1);
 
@@ -102,8 +131,8 @@ pub(crate) struct Remote {
     pub other: Arc<[Project]>,
     /// Which of its sessions its server is asked for.
     asked: Listed,
-    source: search::Source<()>,
-    fetch: Latest<Reply<SessionInfo>>,
+    pub(crate) source: search::Source<Match>,
+    fetch: Latest<Reply<ResultRow>>,
     /// Monotonic revision bumped on construction, live answers, and `set_archived` updates.
     pub(crate) rev: u64,
 }
@@ -176,7 +205,7 @@ impl Remote {
             .saturating_add(shared_projects_bytes(&self.projects, seen_bytes))
             .saturating_add(shared_projects_bytes(&self.used, seen_bytes))
             .saturating_add(shared_projects_bytes(&self.other, seen_bytes))
-            .saturating_add(self.source.estimated_bytes(|_| 0))
+            .saturating_add(self.source.estimated_bytes(Match::estimated_bytes))
     }
 
     /// Its copy of session `id` says `archived` now.
@@ -304,14 +333,18 @@ pub(crate) fn remote_matches(host: &dyn SwitcherHost, q: &str, group: &'static s
             }
             merged
         };
-        rows.sort_unstable_by_key(|&a| (Reverse(r.active_ms(a)), a.id.as_str()));
+        let matches = r.source.matches_for(q);
+        let ranks: HashMap<_, _> = matches.iter().enumerate().map(|(i, m)| (m.id.as_str(), i)).collect();
+        rows.sort_unstable_by_key(|&a| (ranks.get(a.id.as_str()).copied().unwrap_or(usize::MAX), Reverse(r.active_ms(a)), a.id.as_str()));
         for ses in rows {
             let (project_id, project) = project_of(r, ses);
             let title = title_of(ses);
             // Match title or session ID (`shell/commands/palette.ts:412-416`, `opencode#67779`).
             let exact = exact_id == Some(ses.id.as_str());
+            let rank = ranks.get(ses.id.as_str()).copied();
             if !needle.is_empty()
                 && !exact
+                && rank.is_none()
                 && !contains_fold(&title, &needle)
                 && !contains_fold(ses.id.as_str(), &needle)
             {
@@ -329,6 +362,8 @@ pub(crate) fn remote_matches(host: &dyn SwitcherHost, q: &str, group: &'static s
                 updated: Some(r.active_ms(ses)),
                 open: host.is_tab_open(Some(&r.server), &ses.id),
                 archived: ses.is_archived(),
+                rank,
+                context: rank.and_then(|i| matches[i].context.clone()),
             });
             if out.len() >= if needle.is_empty() { RECENT_SESSIONS } else { MATCHES } * remotes.len() {
                 break;
@@ -353,14 +388,14 @@ pub(crate) fn poll_remotes(host: &mut dyn SwitcherHost, now: f64, tx: &mut Tx) -
     let mut seq = std::mem::take(&mut sw.seq);
     for (r, ok) in sw.remotes.iter_mut().zip(healthy) {
         let before = r.source.status();
-        if let Some(reply) = r.fetch.take() {
+        if let Some(reply) = r.fetch.take() && r.source.loading_attempt() == Some(reply.attempt) {
             let exact_id = crate::parse_session_id(&q);
             let event = match reply.items {
                 Ok(sessions) => {
-                    let roots: Vec<SessionInfo> = sessions
+                    let (roots, items) = split(sessions
                         .into_iter()
-                        .filter(|i| i.parent.is_none() || exact_id == Some(i.id.as_str()))
-                        .collect();
+                        .filter(|i| i.session.parent.is_none() || exact_id == Some(i.session.id.as_str()))
+                        .collect());
                     for s in &roots {
                         let next_idle = s.idle.unwrap_or(0);
                         let base = r.base_indexed.get(s.id.as_str()).copied();
@@ -391,9 +426,9 @@ pub(crate) fn poll_remotes(host: &mut dyn SwitcherHost, now: f64, tx: &mut Tx) -
                         };
                         r.extra_known.extend(to_seed);
                         upsert_latest(&mut r.extra_known, roots, |a, b| a.id == b.id, |s| s.updated);
-                        r.rev = next_remote_rev();
                     }
-                    search::Event::Answered { attempt: reply.attempt, items: Vec::new() }
+                    r.rev = next_remote_rev();
+                    search::Event::Answered { attempt: reply.attempt, items }
                 }
                 Err(()) => search::Event::Failed { attempt: reply.attempt },
             };
@@ -429,19 +464,15 @@ fn run(r: &mut Remote, fx: rune::machine::Effects<search::Effect>, tx: &mut Tx) 
     }
 }
 
-/// What `server` finds for `q` among the sessions `asked` for: its root sessions whose titles
+/// What `server` finds for `q` among the sessions `asked` for: its root sessions whose titles or messages
 /// match, 50 of them, and the session a pasted id names (`looksLikeSessionID`), which finds its
 /// session even when no title matches. Asked for both, the archived ones are a page of their own:
 /// archiving moves a session's time, so one list would let sessions archived lately crowd the
 /// others out of its 50; and that page failing drops only the archived rows
 /// (`session-search.tsx:34-42`). Err when the list failed and no id was found
 /// (`palette.ts:344-347`).
-pub(crate) fn found(server: &Server, q: &str, asked: Listed) -> Result<Vec<SessionInfo>, ()> {
-    let page = |archived: bool| {
-        server
-            .fetch_sessions(&format!("/api/session?parentID=null&archived={archived}&limit=50&search={}", encode(q)))
-            .map_err(|_| ())
-    };
+pub(crate) fn found(server: &Server, q: &str, asked: Listed) -> Result<Vec<ResultRow>, ()> {
+    let page = |archived: bool| server.search_sessions(q, None, archived).map_err(|_| ());
     let exact = || crate::parse_session_id(q).and_then(|id| server.fetch_session(id).ok());
     let (listed, exact) = match asked {
         Listed::Active => (page(false), exact()),
@@ -468,7 +499,7 @@ pub(crate) fn found(server: &Server, q: &str, asked: Listed) -> Result<Vec<Sessi
     if listed.is_err() && exact.is_none() {
         return Err(());
     }
-    let mut sessions: Vec<SessionInfo> = exact.into_iter().collect();
+    let mut sessions: Vec<ResultRow> = exact.into_iter().map(ResultRow::from).collect();
     sessions.extend(listed.unwrap_or_default());
     Ok(sessions)
 }

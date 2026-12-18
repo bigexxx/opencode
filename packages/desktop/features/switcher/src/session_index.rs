@@ -101,28 +101,43 @@ pub(crate) fn session_matches(host: &dyn SwitcherHost, q: &str, group: &'static 
         hits.truncate(limit);
         hits.sort_unstable_by(cmp);
     }
-    // Then the sessions only their messages match (full text), in its order; each row shows
-    // its line of context.
+    // A server match may have no literal overlap with the title or the local transcript.
+    let matches = sw.sessions.matches_for(q);
+    for m in matches {
+        if !hits.iter().any(|(_, _, s)| s.id == m.id)
+            && let Some(s) = host.session(&m.id).or_else(|| sw.loaded.iter().find(|s| s.id == m.id))
+            && listed.has(s.is_archived())
+        {
+            hits.push((0, host.session_active_ms(s), s));
+        }
+    }
+    // Local drafts and offline history supplement the server.
     for r in fulltext.iter() {
         if !hits.iter().any(|(_, _, s)| s.id == r.session)
             && let Some(s) = search_index::search_session(host, &r.session).or(r.fallback.as_ref())
+            && listed.has(s.is_archived())
         {
             hits.push((0, host.session_active_ms(s), s));
         }
     }
     hits.into_iter()
-        .map(|(_, _, s)| Entry {
-            key: format!("session:{}", s.id),
-            action: Action::Session(s.id.to_string()),
-            title: title_of(s),
-            project: s.project.as_str().to_owned(),
-            description: project_label(host, s),
-            hint: None,
-            chord: None,
-            group,
-            updated: Some(host.session_active_ms(s)),
-            open: host.is_tab_open(None, &s.id),
-            archived: s.is_archived(),
+        .map(|(_, _, s)| {
+            let rank = matches.iter().position(|m| m.id == s.id);
+            Entry {
+                rank,
+                context: rank.and_then(|i| matches[i].context.clone()),
+                key: format!("session:{}", s.id),
+                action: Action::Session(s.id.to_string()),
+                title: title_of(s),
+                project: s.project.as_str().to_owned(),
+                description: project_label(host, s),
+                hint: None,
+                chord: None,
+                group,
+                updated: Some(host.session_active_ms(s)),
+                open: host.is_tab_open(None, &s.id),
+                archived: s.is_archived(),
+            }
         })
         .collect()
 }

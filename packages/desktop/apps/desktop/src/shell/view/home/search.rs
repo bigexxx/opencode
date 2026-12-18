@@ -134,34 +134,13 @@ fn panel(s: &App, p: &Pal, selected: Option<&model::Project>, results: &[&Sessio
             .my(6.0)
             .child(text(opencode_i18n::t!("home.sessions.search.noResults", query = s.search.text.trim())).font(UI).color(p.muted).truncate())
     } else {
-        let q = s.search.text.trim();
-        let fold = opencode_search::SearchFold::for_query(q);
         let snap = super::list::HomeStatusSnap::of(s);
         let rows = col()
             .key("home-search-rows")
             .w_full()
             .gap(1.0)
             .pb(8.0)
-            .children(results.iter().map(|ses| {
-                // A session only its messages matched shows the line of context under its row.
-                let found = s.fulltext_row(crate::fulltext::Surface::Home, &ses.id).filter(|_| !fold.fold(&title_of(ses)).contains(&fold.fold(q)));
-                let hit = found.as_ref().map(|(rows, at)| &rows[*at]);
-                // A reader hears what matched with the row; the line itself is a picture of it.
-                let desc = hit.map(|h| h.snippet.text.as_str());
-                let r = result_row(s, p, ses, &snap, active == Some(ses.id.as_str()), show_project, labels_w, narrow, desc);
-                let Some(hit) = hit else { return r };
-                let id = ses.id.clone();
-                let line = row()
-                    .key("srf-line")
-                    .w_full()
-                    .pl(18.0 + 22.0)
-                    .pr(24.0)
-                    .pb(6.0)
-                    .a11y_hidden()
-                    .on_press(move |s: &mut App, tx: &mut Tx| s.open_home_result(&id, tx))
-                    .child(crate::switcher::snippet_line_parts(p, hit.kind, &hit.snippet, hit.more));
-                col().key(format!("srf-{}", ses.id)).w_full().child(r).child(line)
-            }));
+            .children(results.iter().map(|ses| result_row(s, p, ses, &snap, active == Some(ses.id.as_str()), show_project, labels_w, narrow)));
         col()
             .key("home-search-results")
             .w_full()
@@ -203,6 +182,17 @@ fn panel(s: &App, p: &Pal, selected: Option<&model::Project>, results: &[&Sessio
             .child(text(opencode_i18n::t!("rune.search.partial")).font(session_view::style::UI_SMALL).color(p.muted))))
 }
 
+pub(super) fn excerpt<'a>(s: &'a App, id: &str) -> Option<(opencode_search::fulltext::Kind, &'a opencode_search::fulltext::Snippet, usize)> {
+    let search = &s.kernel.slots.get(&crate::home_search::HOME_SEARCH).remote_search;
+    let (kind, snippet, more) = if let Some(hit) = search.context(id, s.search.text.trim()) {
+        (hit.kind, &hit.snippet, hit.more)
+    } else {
+        let hit = s.fulltext_rows(crate::fulltext::Surface::Home).iter().find(|r| r.session == id)?;
+        (hit.kind, &hit.snippet, hit.more)
+    };
+    Some((kind, snippet, more))
+}
+
 /// `HomeSessionSearchResultRow`: 40 tall, `pl-[18px] pr-6`, the overlay when hovered or
 /// highlighted; the pointer highlights it.
 #[allow(clippy::too_many_arguments)]
@@ -215,8 +205,8 @@ fn result_row(
     show_project: bool,
     labels_w: f32,
     stacked: bool,
-    description: Option<&str>,
 ) -> El {
+    let context = excerpt(s, &ses.id);
     let meta = super::row::RowMeta::of(s, ses, snap, stacked && show_project);
     let mut key_buf = [0u8; 96];
     let row_key_cow = super::row::stack_prefixed_key(b"sr-", &ses.id, &mut key_buf);
@@ -225,23 +215,21 @@ fn result_row(
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
         meta.hash_into(p, ses, show_project, labels_w, stacked, 6.0, &mut h);
-        (selected, description).hash(&mut h);
+        (selected, context).hash(&mut h);
         h.finish()
     };
     rune::memo(row_key, row_ver, || {
         let parts = super::row::Parts::of_meta(s, p, ses, &meta, labels_w, show_project, stacked, 6.0);
         let (id, hover_id) = (ses.id.clone(), ses.id.clone());
-        let mut r = row()
+        let gap = if cfg!(target_arch = "wasm32") { 8.0 } else { 6.0 };
+        let mut r = col()
             .key(row_key)
             .role("option")
             .label(title_of(ses))
             .focus_selected(selected)
             .w_full()
-            .h(if stacked && show_project { 48.0 } else { 40.0 })
             .pl(18.0)
             .pr(24.0)
-            .gap(if cfg!(target_arch = "wasm32") { 8.0 } else { 6.0 })
-            .center_y()
             .hover_group()
             .hover(if selected { rune::Color::TRANSPARENT } else { p.hover })
             .on_hover_change(move |s: &mut App, inside, tx: &mut Tx| {
@@ -267,14 +255,14 @@ fn result_row(
                 }
                 s.open_home_result(&id, tx);
             })
-            .child(parts.avatar)
-            .child(parts.labels)
-            .children(parts.ring);
+            .child(row().w_full().h(if stacked && show_project { 48.0 } else if context.is_some() { 30.0 } else { 40.0 })
+                .gap(gap).center_y().child(parts.avatar).child(parts.labels).children(parts.ring));
         if selected {
             r = r.fill(p.hover);
         }
-        if let Some(desc) = description {
-            r = r.description(desc.to_owned());
+        if let Some((kind, snippet, more)) = context {
+            r = r.description(snippet.text.clone()).pb(8.0)
+                .child(crate::switcher::snippet_line_parts(p, kind, snippet, more).pl(16.0 + gap).a11y_hidden());
         }
         r
     })

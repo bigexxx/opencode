@@ -125,14 +125,19 @@ pub fn run_action(host: &mut dyn SwitcherHost, action: Action, tx: &mut Tx) {
     }
     // Another server's session: the window works against its server from here on, and it
     // opens (or restores) there as one of its own.
-    if let Action::RemoteSession { server, id } = action {
+    let context = match &action {
+        Action::Session(id) => session_context(host, id, None),
+        Action::RemoteSession { server, id } => session_context(host, id, Some(server)),
+        _ => None,
+    };
+    let action = if let Action::RemoteSession { server, id } = action {
         let found = host.switcher().remotes.iter().find(|r| r.server == server).and_then(|r| r.session(&id).cloned());
         host.switch_server(&server);
         if let Some(info) = found.filter(|_| host.session(&id).is_none()) {
             host.switcher_mut().loaded.push(info);
         }
-        return run_action(host, Action::Session(id), tx);
-    }
+        Action::Session(id)
+    } else { action };
     let restore = host.switcher().mode == SwitcherMode::Archived;
     let line = parse_path_and_line(host.switcher().query()).1;
     // An archived session is restored first, and opens once the server has
@@ -140,7 +145,8 @@ pub fn run_action(host: &mut dyn SwitcherHost, action: Action, tx: &mut Tx) {
     if let (true, Action::Session(id)) = (restore, &action) {
         let due = tx.clock() + RESTORE_TIMEOUT;
         let fallback = host.switcher().loaded.iter().find(|s| s.id == *id).cloned().map(Box::new);
-        host.switcher_mut().restore = Restore::Restoring { session: id.clone(), due, fallback };
+        let target = context.map(|hit| (hit, host.switcher().query().to_owned()));
+        host.switcher_mut().restore = Restore::Restoring { session: id.clone(), due, fallback, target };
         tx.wake_at(due);
         let stage = host.is_stage();
         if !host.unarchive_session(id.clone()) || stage {
@@ -152,7 +158,7 @@ pub fn run_action(host: &mut dyn SwitcherHost, action: Action, tx: &mut Tx) {
     // lights in its timeline (a draft's words are in its composer).
     let q = host.switcher().query().trim().to_owned();
     let find = match &action {
-        Action::Session(id) => found_message(host, id, &q),
+        Action::Session(id) if context.is_none() => found_message(host, id, &q),
         _ => None,
     };
     let pending_session = if let Action::Session(id) = &action
@@ -170,7 +176,11 @@ pub fn run_action(host: &mut dyn SwitcherHost, action: Action, tx: &mut Tx) {
     match action {
         Action::Session(_) if restore => {}
         Action::Session(id) => {
-            host.open_session(&id, find.as_deref().map(|m| (q.as_str(), m)), tx);
+            if let Some(hit) = context {
+                host.open_session(&hit.session, hit.message.as_deref().map(|m| (hit.find_text(&q), m)), tx);
+            } else {
+                host.open_session(&id, find.as_deref().map(|m| (q.as_str(), m)), tx);
+            }
         }
         Action::RemoteSession { .. } => {}
         Action::Project { server, directory } => host.open_project(&server, &directory, tx),
@@ -273,6 +283,15 @@ pub fn nav(host: &mut dyn SwitcherHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         _ => false,
     }
+}
+
+fn session_context(host: &dyn SwitcherHost, id: &str, server: Option<&ServerKey>) -> Option<std::sync::Arc<opencode_kit::session_search::Context>> {
+    let sw = host.switcher();
+    let source = match server {
+        Some(server) => &sw.remotes.iter().find(|r| r.server == *server)?.source,
+        None => &sw.sessions,
+    };
+    source.matches_for(sw.query()).iter().find(|m| m.id == id)?.context.clone()
 }
 
 /// The message to open session `id` at from palette full-text results for `query`.

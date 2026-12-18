@@ -63,7 +63,7 @@ impl Switcher {
         }
 
         total = total
-            .saturating_add(self.sessions.estimated_bytes(|_| 0))
+            .saturating_add(self.sessions.estimated_bytes(crate::servers::Match::estimated_bytes))
             .saturating_add(self.files.estimated_bytes(String::capacity));
 
         if let Some((_, reply)) = &self.fixture_find
@@ -86,8 +86,11 @@ impl Switcher {
 
         match &self.restore {
             Restore::Idle => {}
-            Restore::Restoring { session, fallback, .. } => {
+            Restore::Restoring { session, fallback, target, .. } => {
                 total = total.saturating_add(session.capacity());
+                if let Some((_, query)) = target {
+                    total = total.saturating_add(query.capacity());
+                }
                 if let Some(fb) = fallback {
                     total = total
                         .saturating_add(size_of::<SessionInfo>())

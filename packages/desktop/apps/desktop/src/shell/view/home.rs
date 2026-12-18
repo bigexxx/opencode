@@ -247,11 +247,20 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
     // Headers and rows are siblings, as Desktop's are, so a stuck header stays until the next
     // one, drawn over it, takes its place; its title fades out as that one comes up
     // (`packages/app/src/home/scroll.ts`: `fadeEnd = stickyTop + 16` over 16, opencode#64665).
+    let filtering = s.settings.home_search() && !s.search.text.trim().is_empty();
     let mut row_idx = 0usize;
     let mut row_of = |ses: &SessionInfo, mb: f32| {
         let index = row_idx;
         row_idx += 1;
-        row::list_row(s, p, ses, &snap, &nav_ids, nav_ids_ver, index, show_project, labels_w, tier, mb)
+        let item = row::list_row(s, p, ses, &snap, &nav_ids, nav_ids_ver, index, show_project, labels_w, tier, mb);
+        if filtering && let Some((kind, snippet, more)) = search::excerpt(s, &ses.id) {
+            let id = ses.id.clone();
+            let line = row().w_full().pl(tier.pick(6.0, 12.0) + 16.0 + row::ROW_GAP).pr(12.0).pb(6.0).a11y_hidden()
+                .on_press(move |s: &mut App, tx: &mut Tx| s.open_home_result(&id, tx))
+                .child(crate::switcher::snippet_line_parts(p, kind, snippet, more));
+            return col().key(format!("srf-{}", ses.id)).w_full().child(item.description(snippet.text.clone())).child(line);
+        }
+        item
     };
     for (n, group) in groups.iter().enumerate() {
         let title = group.title;
@@ -281,7 +290,6 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
             list = list.child(el().key(format!("end-{title}")).w_full().h(23.0));
         }
     }
-    let filtering = s.settings.home_search() && !s.search.text.trim().is_empty();
     let project_loading = selected.is_some() && {
         let (scope, _) = crate::home_search::HomeSearchHost::home_search_scope(s);
         s.kernel.slots.get(&crate::home_search::HOME_SEARCH).project_sessions.is_loading(&scope)

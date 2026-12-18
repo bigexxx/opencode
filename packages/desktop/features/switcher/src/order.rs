@@ -36,7 +36,9 @@ impl Order {
             // Additions to sections above a chosen row wait. Others follow the survivors in
             // their section. New sections follow in source order; deleted rows are never kept.
             rows.retain(|r| old.contains_key(r.key.as_str()) || anchor.is_none_or(|g| group_no(r.group) >= g));
-            rows.sort_by_key(|r| (group_no(r.group), old.get(r.key.as_str()).copied().unwrap_or(usize::MAX)));
+            if anchor.is_some() || !rows.iter().any(|r| r.rank.is_some()) {
+                rows.sort_by_key(|r| (group_no(r.group), old.get(r.key.as_str()).copied().unwrap_or(usize::MAX)));
+            }
         }
         *self = Self::Showing { query: q.to_owned(), keys: rows.iter().map(|r| (r.key.clone(), r.group)).collect() };
         rows

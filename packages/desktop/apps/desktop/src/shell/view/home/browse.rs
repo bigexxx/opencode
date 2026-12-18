@@ -160,7 +160,10 @@ fn collect_items(s: &App) -> (Vec<BrowseItem>, usize) {
             (items, *selected)
         }
         Browser::History { search, server, project, sessions, selected, .. } => {
-            let query = search.text.to_lowercase();
+            let query = search.text.trim();
+            let remote = &s.kernel.slots.get(&crate::home_search::HOME_SEARCH).remote_search;
+            let hits = remote.results_for(&project.directory, false, query);
+            let needle = query.to_lowercase();
             let mut items = vec![
                 BrowseItem::Row(BrowseRow::Back { key: "browse-back".into(), label: t!("project.browse.back").into() }),
                 BrowseItem::Row(BrowseRow::NewSession {
@@ -176,13 +179,26 @@ fn collect_items(s: &App) -> (Vec<BrowseItem>, usize) {
                     && (s.session(id).is_some_and(|i| i.is_archived())
                         || s.inbox_archived().iter().any(|a| a.id == id))
             };
-            for (id, title) in sessions.iter().filter(|(id, title)| !is_archived(id) && title.to_lowercase().contains(&query)) {
+            for hit in hits.iter().filter(|h| !is_archived(&h.session.id)) {
+                items.push(BrowseItem::Row(BrowseRow::Session {
+                    key: format!("browse-{}", hit.session.id),
+                    label: title_of(&hit.session).to_owned(),
+                    server: server.clone(),
+                    id: hit.session.id.to_string(),
+                }));
+            }
+            for (id, title) in sessions.iter().filter(|(id, title)| {
+                !is_archived(id) && title.to_lowercase().contains(&needle) && !hits.iter().any(|h| h.session.id == *id)
+            }) {
                 items.push(BrowseItem::Row(BrowseRow::Session {
                     key: format!("browse-{id}"),
                     label: title.clone(),
                     server: server.clone(),
                     id: id.clone(),
                 }));
+            }
+            if !query.is_empty() && items.len() > 2 {
+                items.rotate_left(2);
             }
             (items, *selected)
         }
@@ -198,11 +214,24 @@ fn activate_row(s: &mut App, row: BrowseRow, tx: &mut Tx) {
             runtime::switch(s, &server);
             s.new_session_in(&directory, tx);
         }
-        BrowseRow::Session { server, id, .. } => {
-            dismiss(s, false, tx);
-            runtime::switch(s, &server);
-            s.open(&id, tx);
-        }
+        BrowseRow::Session { server, id, .. } => open_result(s, &server, &id, tx),
+    }
+}
+
+fn open_result(s: &mut App, server: &ServerKey, id: &str, tx: &mut Tx) {
+    let Browser::History { search, .. } = &s.kernel.slots.get(&crate::projects::HOME_STATE).browser else { return };
+    let query = search.text.trim().to_owned();
+    let remote = &s.kernel.slots.get(&crate::home_search::HOME_SEARCH).remote_search;
+    let context = remote.context(id, &query).cloned();
+    let session = remote.session(id).cloned();
+    dismiss(s, false, tx);
+    runtime::switch(s, server);
+    if s.session(id).is_none() && let Some(info) = session {
+        s.sessions.push(info);
+    }
+    s.open(context.as_ref().map_or(id, |c| c.session.as_ref()), tx);
+    if let Some(hit) = context && let Some(message) = &hit.message {
+        s.open_find_at(hit.find_text(&query), message, tx);
     }
 }
 
@@ -306,12 +335,21 @@ pub(crate) fn view(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
                             runtime::switch(s, &server);
                             s.new_session_in(&directory, tx);
                         }),
-                    BrowseRow::Session { key, label, server, id } => option(p, key, label, is_active)
-                        .on_press(move |s: &mut App, tx: &mut Tx| {
-                            dismiss(s, false, tx);
-                            runtime::switch(s, &server);
-                            s.open(&id, tx);
-                        }),
+                    BrowseRow::Session { key, label, server, id } => {
+                        let context = s.kernel.slots.get(&crate::home_search::HOME_SEARCH).remote_search.context(&id, edit.text.trim());
+                        let item = if let Some(hit) = context {
+                            let mut item = col().key(key).role("option").label(label.clone())
+                                .description(hit.snippet.text.clone()).focus_selected(is_active)
+                                .w_full().px(8.0).py(6.0).gap(3.0).radius(6.0).hover(p.hover)
+                                .child(text(label).font(UI).color(p.text).truncate())
+                                .child(crate::switcher::snippet_line_parts(p, hit.kind, &hit.snippet, hit.more));
+                            if is_active { item = item.fill(p.hover); }
+                            item
+                        } else {
+                            option(p, key, label, is_active)
+                        };
+                        item.on_press(move |s: &mut App, tx: &mut Tx| open_result(s, &server, &id, tx))
+                    }
                 };
                 list = list.child(el);
                 row_idx += 1;

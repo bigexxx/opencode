@@ -40,13 +40,14 @@ pub fn poll(host: &mut dyn SwitcherHost, tx: &mut Tx, local_answers: bool) -> bo
     if let Some(reply) = host.switcher().fetch.take() {
         let current = host.switcher().sessions.loading_attempt() == Some(reply.attempt);
         let event = match reply.items {
-            Ok(sessions) => {
-                if current && !sessions.is_empty() {
+            Ok(rows) => {
+                let (sessions, items) = servers::split(rows);
+                if current {
                     let sw = host.switcher_mut();
                     upsert_latest(&mut sw.loaded, sessions, |a, b| a.id == b.id, |s| s.updated);
                     sw.loaded_rev = sw.loaded_rev.wrapping_add(1);
                 }
-                search::Event::Answered { attempt: reply.attempt, items: Vec::new() }
+                search::Event::Answered { attempt: reply.attempt, items }
             }
             Err(()) => search::Event::Failed { attempt: reply.attempt },
         };
@@ -151,7 +152,7 @@ fn query_step(host: &mut dyn SwitcherHost, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-fn sessions_step(host: &mut dyn SwitcherHost, event: search::Event<()>, tx: &mut Tx) {
+fn sessions_step(host: &mut dyn SwitcherHost, event: search::Event<servers::Match>, tx: &mut Tx) {
     let effects = {
         let sw = host.switcher_mut();
         search::step(&mut sw.seq, &mut sw.sessions, event)

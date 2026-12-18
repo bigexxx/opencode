@@ -77,10 +77,7 @@ pub fn restore_replied(host: &mut dyn SwitcherHost, id: String, ok: bool, why: &
         return;
     }
     let prev = std::mem::take(&mut host.switcher_mut().restore);
-    let fallback = match prev {
-        Restore::Restoring { fallback, .. } => fallback,
-        _ => None,
-    };
+    let Restore::Restoring { fallback, target, .. } = prev else { return };
     if !ok {
         // Timeout (`why.is_empty()`): the HTTP request may still succeed later, so retain only
         // this single fallback row in `Restore::Detached` until the late reply lands.
@@ -95,7 +92,11 @@ pub fn restore_replied(host: &mut dyn SwitcherHost, id: String, ok: bool, why: &
     }
     listed_again(host, &id, fallback);
     close(host, false);
-    host.open_inbox_session(&id, tx);
+    if let Some((hit, query)) = target {
+        host.open_session(&hit.session, hit.message.as_deref().map(|m| (hit.find_text(&query), m)), tx);
+    } else {
+        host.open_inbox_session(&id, tx);
+    }
 }
 
 /// The server restored session `id`: the window lists it (from what the search found, if the
