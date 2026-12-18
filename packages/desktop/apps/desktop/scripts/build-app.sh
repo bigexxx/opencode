@@ -130,6 +130,12 @@ esac
 # sidecar rather than in the app bundle.
 LAYERS=${OPENCODE_RUNE_LAYERS:-0}
 case "${GITHUB_HEAD_REF:-}" in *code-layers*) LAYERS=1 ;; esac
+# The local Developer ID signer embeds the matching CLI before sealing the bundle.
+if [ "${OPENCODE_RUNE_LOCAL_SIGNING:-0}" = 1 ]; then
+  [ "$OPENCODE_RUNE_BUILD_CHANNEL" = stable ] && [ "$LAYERS" = 0 ] && [ "$SQUIRREL_BRIDGE" = 0 ] &&
+    [ "$LEGACY_MACOS_TRAMPOLINE" = 0 ] && [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" = 0 ] ||
+    { echo "Unsupported local signing layout" >&2; exit 1; }
+fi
 if [ "$LAYERS" = 1 ]; then
   export OPENCODE_RUNE_LAYERS=1
 fi
@@ -737,8 +743,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
-codesign --force --sign - "$APP"
-codesign --verify --deep --strict "$APP"
+if [ "${OPENCODE_RUNE_LOCAL_SIGNING:-0}" != 1 ]; then
+  codesign --force --sign - "$APP"
+  codesign --verify --deep --strict "$APP"
+fi
 if [ "$LAYERS" = 1 ] && [ "$cross" = "0" ]; then
   # The packaged exe finds its libraries in the bundle (the check above ran it where cargo built it).
   if [ "$pgo_mode" = train ]; then
