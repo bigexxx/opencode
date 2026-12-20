@@ -12,7 +12,7 @@ use std::sync::Arc;
 use opencode_kit::client::{
     Incoming, Request, StreamDelta, StreamPartLifecycle, StreamStep, StreamUsageUpdated,
 };
-use opencode_kit::model::Transcript;
+use opencode_kit::model::{self, Message, Transcript};
 use rune::Tx;
 use serde_json::Value;
 
@@ -321,6 +321,20 @@ impl App {
             let compaction_delivery = delivered(|i, id| i.compaction.as_deref() == Some(id));
             let had_waiting = in_inbox(&self.inboxes, waiting);
             done.inbox = self.apply_inbox(ty, data, sid);
+            // Delivery can insert a queued prompt or confirm a local echo already in the transcript.
+            if ty == "session.inbox.delivered"
+                && let Some(id) = data["inboxID"].as_str()
+                && let Some(t) = rune::Tracked::untracked(&self.transcripts).get(sid)
+                && let Some(i) = t.hot_index_of(id)
+                && matches!(t.messages[i], Message::User { .. })
+            {
+                let previous = model::user_created(id);
+                let created = data["eventCreated"].as_i64().or(previous).unwrap_or(now);
+                if previous != Some(created) {
+                    model::set_user_created(id, created);
+                    done.inbox = true;
+                }
+            }
             if cancelled && done.inbox {
                 done.queue_cancel_rev = self.inboxes.get(sid).map(|i| i.revision());
             }
