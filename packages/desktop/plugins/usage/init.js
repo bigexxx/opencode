@@ -16,6 +16,7 @@ const PALETTE_ORDER = 560;
 
 module.exports = plugin.defineWindow((ctx) => {
     const I18n = ctx.GetService("I18n");
+    const Layout = ctx.GetService("Layout");
     const Composer = ctx.GetService("Composer");
     const Models = ctx.GetService("Models");
     const Sessions = ctx.GetService("Sessions");
@@ -78,10 +79,24 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    ctx.AddSlot({
+        id: "weekly-balances",
+        at: "session.header",
+        order: 5,
+        render(v, props) {
+            if (!props.active || !weekly.rows.length) return null;
+            const version = `${changed.Version()}:${props.compact}:${I18n.Locale().id}`;
+            return v.Memo("weekly-balances", version, () =>
+                getView().weeklyHeader(I18n, weekly.rows, props.compact, openDialog)
+            );
+        },
+    });
+
+    // Narrow windows, Home and drafts have no session header.
     ctx.AddTitlebarItem({
         id: "weekly",
         show() {
-            if (!weekly.rows.length) return null;
+            if (!weekly.rows.length || (!Layout.Narrow() && Sessions.Routed() != null)) return null;
             const label = weekly.rows.map(r => `${r.short}\u00a0${r.left}%`).join("\u2002");
             const title = weekly.rows.map(r => `${r.name} ${r.left}%`).join(" · ");
             return { label, title: `${I18n.T("usage.go.weekly")} · ${I18n.T("usage.budget.left", { amount: title })}`, icon: "window-analytics" };

@@ -153,6 +153,36 @@ function track(fill, isReached) {
     ]);
 }
 
+view.weeklyHeader = function (I18n, rows, compact, onPress) {
+    const title = I18n.T("usage.go.weekly");
+    return ui.row({ role: "group", label: title, align: "center" }, rows.map(r => {
+        const name = r.short === "OpenAI" ? "GPT" : r.short;
+        const amount = `${r.left}%`;
+        const label = `${r.name} · ${title} · ${I18n.T("usage.budget.left", { amount })}`;
+        return ui.col({
+            key: `weekly-${r.short}`,
+            role: "button",
+            label,
+            help: label,
+            focusable: true,
+            onPress,
+            px: 6,
+            py: 4,
+            gap: 2,
+            radius: 6,
+            hover: "surface-hover",
+            press: "surface-press",
+        }, [
+            ui.text(`${compact ? name[0] : name} ${amount}`, {
+                size: 11, lineHeight: 16, tabular: true, noWrap: true, dir: "ltr", color: "text-muted",
+            }),
+            ui.row({ key: "track", h: 2, w: "full", radius: 1, clip: 1, fill: "surface-4" }, [
+                ui.box({ key: "remaining", h: 2, w: amount, fill: "text-muted" }),
+            ]),
+        ]);
+    }));
+};
+
 // `Section`: its muted label (and the workspace's badge) over its panel, 12 apart.
 function section(dir, labelText, badge, dimmed, bodyNode) {
     const headChildren = [line(dir, labelText, LINE, "text-muted")];
