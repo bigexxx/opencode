@@ -146,6 +146,40 @@ fn identity_for(app: &App, key: &'static str, label: &str, title: Option<&str>) 
     }
 }
 
+/// Balances stay readable at rest. The sidebar can wrap between providers on resize.
+pub(super) fn weekly(p: &Pal, vertical: bool, pill: Pill, press: Option<impl Fn(&mut App, &mut Tx) + 'static>) -> El {
+    let title = pill.title.unwrap_or_else(|| pill.label.clone());
+    let button = row()
+        .key(format!("plugin-titlebar-{}", pill.key))
+        .role("button")
+        .label(title.clone())
+        .help(title)
+        .no_window_drag()
+        .radius(6.0)
+        .focus_inset(p)
+        .hover(p.hover)
+        .press(p.pressed);
+    let button = if crate::view::chrome().narrow {
+        button.size(28.0, 28.0).center().child(rune::icon(pill.icon, 16.0).color(p.icon))
+    } else {
+        let label = text(pill.label)
+            .key("label")
+            .dir(rune::Direction::Ltr)
+            .font(rune::TextStyle::new(11.0, 530.0).lh(16.0).features("\"tnum\""))
+            .color(p.muted);
+        let button = button.py(6.0);
+        if vertical {
+            button.w_full().px(4.0).child(label.w_full().wrap())
+        } else {
+            button.px(8.0).child(label)
+        }
+    };
+    match press {
+        Some(press) => button.on_press(press),
+        None => button.disabled(true),
+    }
+}
+
 /// `pill` as a titlebar (`vertical` false) or sidebar footer item; a press runs `press`.
 pub fn view(app: &App, p: &Pal, vertical: bool, pill: Pill, press: Option<impl Fn(&mut App, &mut Tx) + 'static>) -> El {
     let light_blue = (!p.dark).then(|| session_view::palette::token(false, "blue-700").unwrap_or(p.accent));

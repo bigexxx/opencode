@@ -69,7 +69,8 @@ module.exports = plugin.defineWindow((ctx) => {
                     const fable = window.name.toLowerCase().includes("fable");
                     if (window.name !== "Weekly" && !fable) continue;
                     const name = provider === "openai" ? "ChatGPT" : fable ? "Fable" : "Claude Code";
-                    rows.push({ name, left: Math.round(window.remainingPercent), reset: window.resetsAt });
+                    const short = provider === "openai" ? "OpenAI" : fable ? "Fable" : "Claude";
+                    rows.push({ name, short, left: Math.round(window.remainingPercent), reset: window.resetsAt });
                 }
             }
             weekly = { kind: "ready", rows, at: System.Now() };
@@ -81,8 +82,9 @@ module.exports = plugin.defineWindow((ctx) => {
         id: "weekly",
         show() {
             if (!weekly.rows.length) return null;
-            const label = weekly.rows.map(r => `${r.name} ${r.left}%`).join(" · ");
-            return { label, title: `${I18n.T("usage.go.weekly")} · ${I18n.T("usage.budget.left", { amount: label })}`, icon: "credit-card" };
+            const label = weekly.rows.map(r => `${r.short}\u00a0${r.left}%`).join("\u2002");
+            const title = weekly.rows.map(r => `${r.name} ${r.left}%`).join(" · ");
+            return { label, title: `${I18n.T("usage.go.weekly")} · ${I18n.T("usage.budget.left", { amount: title })}`, icon: "window-analytics" };
         },
         run: () => openDialog(),
     });
@@ -125,6 +127,7 @@ module.exports = plugin.defineWindow((ctx) => {
         invalidationGen++;
         weekly = { kind: "idle", rows: [] };
         changed.Fire();
+        refreshWeekly();
         for (const k of Object.keys(cache)) {
             delete cache[k];
         }
@@ -618,7 +621,6 @@ module.exports = plugin.defineWindow((ctx) => {
         servedProviders = null;
         workspaceSig = null;
         clearCache(true);
-        refreshWeekly();
         reloadOpenDialog();
         if (modelPickerOpen) {
             refreshForPicker();
@@ -655,7 +657,6 @@ module.exports = plugin.defineWindow((ctx) => {
         servedProviders = null;
         workspaceSig = null;
         clearCache(false);
-        refreshWeekly();
         reloadOpenDialog();
         publishBadges();
         ensureLimitsForActiveModel();

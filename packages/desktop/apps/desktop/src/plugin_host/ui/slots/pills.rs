@@ -158,6 +158,10 @@ fn titlebar_pills(app: &App, p: &Pal, vertical: bool) -> Vec<El> {
             let popover_open = open_pill == Some(key) || (popover_backed && pressed);
             let pill = titlebar_pill::Pill { key, label: view.label, title: view.title, icon, busy: view.busy == Some(true), working: false, pressed, popover_backed, popover_open };
             let press = run.map(|run| move |s: &mut App, tx: &mut Tx| commands::spawn(s, i, &run, &[], tx));
+            if key == "usage.weekly" && pl.half.is_builtin("usage") {
+                out.push(titlebar_pill::weekly(p, vertical, pill, press));
+                continue;
+            }
             out.push(titlebar_pill::view(app, p, vertical, pill, press));
         }
     }

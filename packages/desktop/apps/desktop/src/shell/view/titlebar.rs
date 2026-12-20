@@ -26,7 +26,7 @@ pub(crate) const NAV_AUTOMATIONS: &str = "shell-nav-automations";
 
 /// Memoized narrow titlebar tabs trigger while the tabs drawer is closed, keyed on active tab
 /// identity/title/status/avatar, visible tab count, palette, readability, scale, touch, and locale.
-fn narrow_tabs_trigger(s: &App, p: &Pal) -> El {
+fn narrow_tabs_trigger(s: &App, p: &Pal, has_items: bool) -> El {
     use crate::narrow::NarrowHost as _;
     use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -46,6 +46,8 @@ fn narrow_tabs_trigger(s: &App, p: &Pal) -> El {
             rune::Tracked::id(&s.appearance_state.icons),
             rune::Tracked::version(&s.appearance_state.icons),
         ),
+        // A late usage indicator changes the space available for the truncated title.
+        has_items,
         count,
         current.as_deref(),
     )
@@ -99,7 +101,7 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
     // and the titlebar items' row 6 after it (`gap-1.5`).
     if chrome.narrow {
         let items = crate::plugin_host::titlebar_items(s, p);
-        let trigger = narrow_tabs_trigger(s, p);
+        let trigger = narrow_tabs_trigger(s, p, items.is_some());
         let mut built = bar.trailing_padding(if items.is_some() { 8.0 } else { 8.0 + 6.0 }).tabs(trigger);
         if let Some(items) = items {
             built = built.trailing(items);

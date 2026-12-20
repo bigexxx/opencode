@@ -478,13 +478,17 @@ view.render = function (I18n, load, model, credits, nowMs, callbacks) {
             wrapTitle: false,
         }),
         ui.col({ key: "usage-body", w: "full", gap: 16 }, [
-            ...(callbacks.weekly || []).map(r => ui.col(ITEM, [
-                ui.row({ w: "full", align: "center" }, [
-                    line(dir, `${r.name} · ${I18n.T("usage.go.weekly")}`, LINE_MED, "text-chrome", { grow: 1 }),
-                    spend(dir, I18n.T("usage.budget.left", { amount: `${r.left}%` }),
-                          I18n.T("usage.footer.resets", { time: formatTime(I18n, r.reset) }), r.left <= 0),
+            callbacks.weekly?.length
+                ? ui.row(ITEM, [line(dir, I18n.T("usage.go.weekly"), LINE, "text-muted")])
+                : null,
+            ...(callbacks.weekly || []).map(r => ui.col({ ...ITEM, gap: 6 }, [
+                ui.row({ w: "full", align: "center", gap: 8 }, [
+                    line(dir, r.name, LINE_MED, "text-chrome", { grow: 1 }),
+                    line(dir, I18n.T("usage.budget.left", { amount: `${r.left}%` }), LINE_MED,
+                         r.left <= 0 ? "status-danger-strong" : "text-chrome", { tabular: true }),
                 ]),
                 track(r.left / 100, r.left <= 0),
+                line(dir, I18n.T("usage.footer.resets", { time: formatTime(I18n, r.reset) }), LINE, "text-muted"),
             ])),
             body,
         ]),
