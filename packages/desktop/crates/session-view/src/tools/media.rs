@@ -63,7 +63,7 @@ pub fn saved_tool_paths(part: &ToolPart) -> Vec<String> {
     wire::media_meta(kind, &part.payload)
         .saved_paths
         .iter()
-        .map(|s| (&**s).to_owned())
+        .map(|s| (**s).to_owned())
         .collect()
 }
 
@@ -191,7 +191,7 @@ fn render_from_meta(meta: &wire::RenderMeta, payload: &ToolPayload) -> Render {
         phase: meta.phase.as_deref().map(str::to_owned),
         refine_step: meta.refine_step,
         refine_total: meta.refine_total,
-        previews: meta.previews.iter().map(|s| (&**s).to_owned()).collect(),
+        previews: meta.previews.iter().map(|s| (**s).to_owned()).collect(),
     }
 }
 
@@ -270,7 +270,7 @@ fn filtered_paths<S: TimelineHost>(s: &S, cx: &Ctx, c: &Call, kind: MediaTag) ->
                 .collect();
         }
     }
-    meta.saved_paths.iter().map(|s| (&**s).to_owned()).collect()
+    meta.saved_paths.iter().map(|s| (**s).to_owned()).collect()
 }
 
 /// Renders a media tool row: its trigger plus either the live monochrome progress card while

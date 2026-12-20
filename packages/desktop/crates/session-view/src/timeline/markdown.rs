@@ -209,16 +209,21 @@ type StyledWrapFn<'a> = dyn Fn(
     ) -> El
     + 'a;
 
+type GenuiReplyFn<'a> = dyn Fn(&str, Option<&[usize]>, &str, &dyn Fn() -> f32, crate::genui::Hits<'_>) -> Option<El> + 'a;
+type TableBleedFn<'a> = dyn Fn(&str, bool) -> (rune_kit::MarkdownStyle, bool, f32, f32) + 'a;
+type SplitFn<'a> = dyn Fn(&str, &rune_kit::MarkdownStyle, bool, f32, f32) -> Option<El> + 'a;
+type MediaReplyFn<'a> = dyn Fn(&dyn Fn(Range<usize>, &str) -> El) -> Option<El> + 'a;
+
 struct MarkdownViewHooks<'a> {
-    genui_reply: &'a dyn Fn(&str, Option<&[usize]>, &str, &dyn Fn() -> f32, crate::genui::Hits<'_>) -> Option<El>,
-    table_bleed: &'a dyn Fn(&str, bool) -> (rune_kit::MarkdownStyle, bool, f32, f32),
-    try_split: &'a dyn Fn(&str, &rune_kit::MarkdownStyle, bool, f32, f32) -> Option<El>,
+    genui_reply: &'a GenuiReplyFn<'a>,
+    table_bleed: &'a TableBleedFn<'a>,
+    try_split: &'a SplitFn<'a>,
     document_fade: &'a dyn Fn(bool) -> f32,
     md_width: &'a dyn Fn(&str) -> (f32, bool),
     styled_wrap: &'a StyledWrapFn<'a>,
-    video_reply: &'a dyn Fn(&dyn Fn(Range<usize>, &str) -> El) -> Option<El>,
+    video_reply: &'a MediaReplyFn<'a>,
     transcript_media: &'a dyn Fn() -> bool,
-    media_reply: &'a dyn Fn(&dyn Fn(Range<usize>, &str) -> El) -> Option<El>,
+    media_reply: &'a MediaReplyFn<'a>,
     find_highlights: &'a dyn Fn() -> Vec<(&'a [Range<usize>], rune_kit::Highlight)>,
     wrap_message: &'a dyn Fn(El) -> El,
 }
@@ -424,7 +429,7 @@ fn markdown_view_inner<S: TimelineHost>(
                     row_key,
                     ordinals,
                     body,
-                    || fade_fn(),
+                    fade_fn,
                     streaming,
                     section_hits,
                     &tips,

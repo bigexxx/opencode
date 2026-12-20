@@ -35,6 +35,9 @@ fn disc_shutting(expanded: &Disclosures, key: &str) -> bool {
     matches!(expanded.get(key), Some(Disclosure::Shutting { .. }))
 }
 
+type StoreGroupFn<'a> = dyn Fn(CacheWrite, u64, usize, Option<(Rc<Dependencies>, u64)>) + 'a;
+type BuildGroupFn<'a> = dyn Fn(&[Step<'_>], Range<usize>, &HashSet<&str>) -> El + 'a;
+
 pub(super) struct GroupRowHooks<'a> {
     pub(super) resolve_plan: &'a dyn Fn(bool) -> Option<Rc<GroupPlan>>,
     pub(super) new_deps: &'a dyn Fn(&[Step<'_>]) -> Dependencies,
@@ -44,9 +47,9 @@ pub(super) struct GroupRowHooks<'a> {
     pub(super) tile_ver: &'a dyn Fn(Range<usize>) -> Option<u64>,
     pub(super) group_settling: &'a dyn Fn(Option<u64>) -> bool,
     pub(super) hdr_stamp: &'a dyn Fn(&str, bool) -> (u64, u64),
-    pub(super) store_group: &'a dyn Fn(CacheWrite, u64, usize, Option<(Rc<Dependencies>, u64)>),
+    pub(super) store_group: &'a StoreGroupFn<'a>,
     pub(super) build_planned: &'a dyn Fn(&Rc<GroupPlan>, Range<usize>) -> El,
-    pub(super) build_group: &'a dyn Fn(&[Step<'_>], Range<usize>, &HashSet<&str>) -> El,
+    pub(super) build_group: &'a BuildGroupFn<'a>,
     pub(super) build_fallback: &'a dyn Fn() -> El,
 }
 
@@ -301,9 +304,10 @@ pub(super) fn memo_question_row(
     Some(spec.memo_row_hashed(p, shell, ver_hash, || (hooks.build)(id, status, payload)))
 }
 
+type ReasoningScanFn<'a> = dyn Fn(usize, usize, &str, &str, bool) -> (TextScan, ThoughtStreamMeta) + 'a;
+
 pub(super) struct ThoughtRowHooks<'a> {
-    pub(super) reasoning_scan:
-        &'a dyn Fn(usize, usize, &str, &str, bool) -> (TextScan, ThoughtStreamMeta),
+    pub(super) reasoning_scan: &'a ReasoningScanFn<'a>,
     pub(super) hold_math: &'a dyn Fn(),
     pub(super) copied: &'a dyn Fn() -> u64,
     pub(super) diagram_open_id: &'a dyn Fn() -> Option<u64>,
@@ -433,17 +437,16 @@ pub(super) fn memo_thought_row(
     }))
 }
 
+type StoreCallsFn<'a> = dyn Fn(CacheWrite, u64, usize, Option<u64>, &[Step<'_>]) + 'a;
+type BuildCallsFn<'a> = dyn Fn(&[Step<'_>], bool, &HashMap<String, crate::tools::script::ScriptOutputMeta<&str>>) -> El + 'a;
+
 pub(super) struct CallsRowHooks<'a> {
     pub(super) aux: &'a dyn Fn(&[Step<'_>]) -> ToolsAuxStamp<'a>,
     pub(super) has_open_fallback: &'a dyn Fn(&[Step<'_>]) -> bool,
     pub(super) script_file_ver: &'a dyn Fn() -> u64,
     pub(super) detail_of: &'a dyn Fn(Range<usize>) -> u64,
-    pub(super) store: &'a dyn Fn(CacheWrite, u64, usize, Option<u64>, &[Step<'_>]),
-    pub(super) build: &'a dyn Fn(
-        &[Step<'_>],
-        bool,
-        &HashMap<String, crate::tools::script::ScriptOutputMeta<&str>>,
-    ) -> El,
+    pub(super) store: &'a StoreCallsFn<'a>,
+    pub(super) build: &'a BuildCallsFn<'a>,
 }
 
 #[allow(clippy::too_many_arguments)]

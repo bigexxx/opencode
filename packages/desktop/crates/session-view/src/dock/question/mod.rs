@@ -306,7 +306,7 @@ fn problem_in(d: &Dock, f: &Form, tab: usize) -> Option<Problem> {
     let k = f.key(tab);
     let n = d.picks.get(&k).map_or(0, Vec::len) + usize::from(d.custom_on(&k) && has_typed_text_in(d, f, tab, true));
     if n == 0 {
-        return field.required.then(|| match field.min_items {
+        return field.required.then_some(match field.min_items {
             Some(min) if min > 1 => Problem::Min(min),
             _ => Problem::Required,
         });

@@ -378,10 +378,10 @@ pub trait TimelineHost: Sized + 'static {
     /// path and folder hint), in order, once the host knows the file is there; `None` while it
     /// checks or when the path names nothing. The call itself does no disk or network I/O.
     fn reply_media_sources(&self, _session: &str, _files: &[(&str, Option<&str>)], _lookup: bool) -> Vec<Option<String>> { Vec::new() }
-    /// Changes whenever a [`TimelineHost::reply_media_sources`] answer may have, so rows with media
-    /// galleries build again.
+    /// Invalidates gallery rows when [`TimelineHost::reply_media_sources`] may have changed.
     fn reply_media_version(&self, _session: &str) -> u64 { 0 }
     /// Verifies and resolves a video or audio file strictly on an explicit user click on Play.
+    #[allow(clippy::too_many_arguments)]
     fn load_reply_media(&mut self, _kind: media::ClipKind, _key: &media::ClipKey, _token: u64, _path: &str, _folder: Option<&str>, _lookup: bool, _tx: &mut Tx) -> media::ReplyMediaLoad { media::ReplyMediaLoad::Failed }
 
     fn open_link(&mut self, _url: &str, _tx: &mut Tx) {}

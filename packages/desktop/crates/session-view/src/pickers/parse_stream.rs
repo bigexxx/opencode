@@ -104,10 +104,12 @@ map_fields!('de, WireProvider, |map, out| {
     "integrationID" => out.integration_id = map.next_value::<Atom<'de>>()?.into_string(),
 });
 
+type Providers = (HashMap<String, String>, Box<[String]>, HashMap<String, String>);
+
 struct ProvidersVisitor;
 impl<'de> Visitor<'de> for ProvidersVisitor {
     lenient_arms!(
-        (HashMap<String, String>, Box<[String]>, HashMap<String, String>),
+        Providers,
         (HashMap::new(), Box::new([]), HashMap::new())
     );
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
@@ -129,13 +131,11 @@ impl<'de> Visitor<'de> for ProvidersVisitor {
     }
 }
 
-pub(super) fn parse_providers_str(raw: &str) -> (HashMap<String, String>, Box<[String]>, HashMap<String, String>) {
+pub(super) fn parse_providers_str(raw: &str) -> Providers {
     decode_str(raw, ProvidersVisitor, || (HashMap::new(), Box::new([]), HashMap::new()))
 }
 
-pub(super) fn parse_providers_value(
-    providers: &Value,
-) -> (HashMap<String, String>, Box<[String]>, HashMap<String, String>) {
+pub(super) fn parse_providers_value(providers: &Value) -> Providers {
     decode_val(providers, ProvidersVisitor, || (HashMap::new(), Box::new([]), HashMap::new()))
 }
 

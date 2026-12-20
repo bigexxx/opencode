@@ -94,7 +94,7 @@ pub fn view<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
         let check = icon(&ic::CHECK, pop::SLOT).color(p.icon);
         let indicator = row().key("indicator").size(pop::SLOT, pop::SLOT).center().children(is_checked.then_some(check));
         let key = flyout.to_owned();
-        list = list.child(item::<S>(p, lit, &id, "menuitemradio", Some(is_checked), &label, indicator, move |s: &mut S, tx: &mut Tx| s.choose_effort(&key, &effort, tx)));
+        list = list.child(item::<S>(p, lit, &id, Some(is_checked), &label, indicator, move |s: &mut S, tx: &mut Tx| s.choose_effort(&key, &effort, tx)));
     }
     list = list.child(separator(p, "effort-separator"));
     let favorite = if pk.prefs.is_favorite(flyout) { opencode_i18n::t!("dialog.model.unfavorite") } else { opencode_i18n::t!("dialog.model.favorite") };
@@ -102,7 +102,7 @@ pub fn view<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
     flyout_w = flyout_w.max(row_chrome + measure(favorite, UI) + crate::keycap::chord_width(&fav_caps, crate::keycap::Size::Sm));
     let key = flyout.to_owned();
     let fav_lit = lit == Some("effort-favorite");
-    list = list.child(item::<S>(p, lit, "effort-favorite", "menuitem", None, favorite, keycaps(p, fav_caps, fav_lit), move |s: &mut S, tx: &mut Tx| {
+    list = list.child(item::<S>(p, lit, "effort-favorite", None, favorite, keycaps(p, fav_caps, fav_lit), move |s: &mut S, tx: &mut Tx| {
         tx.instant();
         // The row moves between Favorites and its group, so the flyout would be left beside nothing.
         s.toggle_favorite(&key, true);
@@ -158,13 +158,13 @@ fn item<S: PickerHost>(
     p: &Pal,
     lit: Option<&str>,
     id: &str,
-    role: &'static str,
     checked: Option<bool>,
     label: &str,
     end: El,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let option = id.to_owned();
+    let role = if checked.is_some() { "menuitemradio" } else { "menuitem" };
     let lit = lit == Some(id);
     let mut r = row().key(id.to_owned()).role(role).label(label.to_owned()).h(MENU.row_h).w_full().pl(MENU.pad_l).pr(MENU.pad_r).gap(8.0).center_y().radius(MENU.row_radius)
         .fill(if lit { p.hover } else { Color::TRANSPARENT })

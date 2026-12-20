@@ -22,13 +22,14 @@ const CHAINED_DIFFS_MAX_BYTES: usize = 2 << 20;
 const CHAINED_DIFFS_MAINT_CAP: usize = 2;
 const CHAINED_DIFFS_MAINT_BYTES: usize = 512 << 10;
 type ChainedDiffKey = (Box<str>, Box<str>, u64);
+type ChainedDiffCache = VecDeque<(ChainedDiffKey, usize, Option<Rc<FileDiff>>)>;
 
 thread_local! {
     static EDIT_COUNTS: RefCell<CountsCache> = const { RefCell::new(VecDeque::new()) };
     static CHAINED_COUNTS: RefCell<VecDeque<(u64, (u64, u64))>> = const { RefCell::new(VecDeque::new()) };
     static OPEN_DIFFS: RefCell<VecDeque<(OpenDiffKey, usize, Rc<FileDiff>)>> = const { RefCell::new(VecDeque::new()) };
     static OPEN_DIFFS_REST: Cell<bool> = const { Cell::new(false) };
-    static CHAINED_DIFFS: RefCell<VecDeque<(ChainedDiffKey, usize, Option<Rc<FileDiff>>)>> = const { RefCell::new(VecDeque::new()) };
+    static CHAINED_DIFFS: RefCell<ChainedDiffCache> = const { RefCell::new(VecDeque::new()) };
     static CHAINED_DIFFS_REST: Cell<bool> = const { Cell::new(false) };
 }
 

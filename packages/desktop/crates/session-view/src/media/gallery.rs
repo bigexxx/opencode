@@ -341,13 +341,16 @@ struct ImageTileWire {
     retain: Option<std::sync::Arc<()>>,
 }
 
+type BuildVideoFn<'a> = dyn Fn(usize, &str, &str, Option<&str>, (f32, f32)) -> El + 'a;
+type BuildAudioFn<'a> = dyn Fn(usize, &str, &str, Option<&str>) -> El + 'a;
+
 struct GalleryHooks<'a> {
     wire_toggle: &'a dyn Fn(El, String, String, Option<String>) -> El,
     flight: &'a dyn Fn() -> rune::Spring,
     wire_image: &'a dyn Fn(El, ImageTileWire, rune::Spring) -> El,
-    build_video: &'a dyn Fn(usize, &str, &str, Option<&str>, (f32, f32)) -> El,
+    build_video: &'a BuildVideoFn<'a>,
     wire_more: &'a dyn Fn(El, String) -> El,
-    build_audio: &'a dyn Fn(usize, &str, &str, Option<&str>) -> El,
+    build_audio: &'a BuildAudioFn<'a>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -493,7 +496,7 @@ pub(crate) fn render_gallery<S: TimelineHost>(
     show_toggle: bool,
     message: Option<&str>,
 ) -> Option<El> {
-    if paths.is_empty() || !(width > 0.0) {
+    if paths.is_empty() || width.is_nan() || width <= 0.0 {
         return None;
     }
     let store = s.media_store();

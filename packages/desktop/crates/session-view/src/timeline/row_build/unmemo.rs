@@ -31,23 +31,27 @@ type BuildCallsFn<'a> = dyn Fn(
     ) -> El
     + 'a;
 type BuildTextFn<'a> = dyn Fn(usize, usize, &str, bool) -> El + 'a;
+type ResolvePlanFn<'a> = dyn Fn(&Rc<GroupLocs>, bool, bool, bool) -> Option<Rc<GroupPlan>> + 'a;
+type BuildPlannedFn<'a> = dyn Fn(&Rc<GroupPlan>, Range<usize>, bool) -> El + 'a;
+type BuildThoughtFn<'a> = dyn Fn(&[Step<'_>], &[ThoughtStreamMeta], bool, bool) -> El + 'a;
+type BuildBlockFn<'a> = dyn Fn(&[Block<'_>], Range<usize>, bool, bool) -> El + 'a;
 
 struct UnmemoHooks<'a> {
     expanded: &'a dyn Fn() -> &'a Disclosures,
-    resolve_plan: &'a dyn Fn(&Rc<GroupLocs>, bool, bool, bool) -> Option<Rc<GroupPlan>>,
-    build_planned: &'a dyn Fn(&Rc<GroupPlan>, Range<usize>, bool) -> El,
+    resolve_plan: &'a ResolvePlanFn<'a>,
+    build_planned: &'a BuildPlannedFn<'a>,
     build_group: &'a BuildGroupFn<'a>,
     build_events: &'a dyn Fn(&[Step<'_>]) -> El,
     build_subagent: &'a dyn Fn(&Step<'_>) -> El,
     build_question: &'a dyn Fn(&str, &ToolStatus, &ToolPayload) -> El,
     build_secret: &'a dyn Fn(&str, &ToolStatus, &ToolPayload) -> El,
     reasoning_meta: &'a dyn Fn(usize, usize, &str, &str, bool) -> ThoughtStreamMeta,
-    build_thought: &'a dyn Fn(&[Step<'_>], &[ThoughtStreamMeta], bool, bool) -> El,
+    build_thought: &'a BuildThoughtFn<'a>,
     build_calls: &'a BuildCallsFn<'a>,
     session_revert: &'a dyn Fn() -> Option<&'a str>,
     session_stopped: &'a dyn Fn() -> bool,
     build_text: &'a BuildTextFn<'a>,
-    build_block: &'a dyn Fn(&[Block<'_>], Range<usize>, bool, bool) -> El,
+    build_block: &'a BuildBlockFn<'a>,
 }
 
 #[allow(clippy::too_many_arguments)]
