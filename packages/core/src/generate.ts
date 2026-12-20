@@ -31,10 +31,15 @@ import { Integration } from "./integration.js"
 import { ModelResolver } from "./model-resolver.js"
 import { Model } from "./model.js"
 import { ModelRetry } from "./model-retry.js"
+import { OpenAIImages } from "./plugin/provider/openai-images.js"
 
 export interface TextInput {
   readonly prompt: string
   readonly model?: Model.Ref
+}
+
+export interface ImageInput extends ImageRequest {
+  readonly openai?: OpenAIImages.Input
 }
 
 export interface VideoInput {
@@ -136,7 +141,7 @@ export type Error =
 
 export interface Interface {
   readonly text: (input: TextInput) => Effect.Effect<string, Error>
-  readonly image: (input: ImageRequest) => Effect.Effect<ImageResult, Error>
+  readonly image: (input: ImageInput) => Effect.Effect<ImageResult, Error>
   readonly decisions: (input: DecisionRequest) => Effect.Effect<DecisionResult, Error>
   readonly transcription: (input: TranscriptionRequest) => Effect.Effect<TranscriptionResult, Error>
   /** Succeeds once the provider sends the first audio, so a request it refuses fails here rather than mid-stream. */
@@ -229,7 +234,7 @@ export const layer = Layer.effect(
         ),
       )
 
-    const image = Effect.fn("Generate.image")(function* (input: ImageRequest) {
+    const image = Effect.fn("Generate.image")(function* (input: ImageInput) {
       const model = yield* resolver
         .resolveImage(input.model)
         .pipe(Effect.mapError((error) => resolutionError(input.model, "image", error)))
@@ -239,7 +244,9 @@ export const layer = Layer.effect(
         ai.image.generate({
           model,
           prompt: input.prompt,
-          images: input.images?.map((file) => Media.base64(file.data, file.mime)),
+          ...(input.openai
+            ? OpenAIImages.request(input.images, input.openai)
+            : { images: input.images?.map((file) => Media.base64(file.data, file.mime)) }),
           n: input.n,
           aspect: input.aspect,
           resolution: input.resolution,
@@ -250,7 +257,13 @@ export const layer = Layer.effect(
       const outputs = yield* Effect.forEach(response.images, (asset) =>
         ai.materialize(asset).pipe(
           Effect.flatMap((image) =>
-            ai.base64(image).pipe(Effect.map((data) => ({ type: "image" as const, data, mime: image.mediaType }))),
+            ai.base64(image).pipe(
+              Effect.map((data) => ({
+                type: "image" as const,
+                data,
+                mime: image.mediaType === "image/svg" ? "image/svg+xml" : image.mediaType,
+              })),
+            ),
           ),
           Effect.provideService(HttpClient.HttpClient, http),
           Effect.mapError((error) => providerError(input.model, error)),

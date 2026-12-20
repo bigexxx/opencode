@@ -23,6 +23,7 @@ import type { RuntimeInfo } from "./model.js"
 import { Npm } from "@opencode/util/npm"
 import { isRecord } from "@opencode/util/record"
 import { Provider } from "./provider.js"
+import { OpenAIImages } from "./plugin/provider/openai-images.js"
 import { ProviderPackages } from "./provider-packages.js"
 
 export class VariantUnavailableError extends Schema.TaggedError<VariantUnavailableError>()(
@@ -672,6 +673,27 @@ export const layer = Layer.effect(
       if (!found) return undefined
       const entrypoint = kind === "transcription" ? transcriptionEntrypoints.get(found.package ?? "") : undefined
       const info = entrypoint ? { ...found, package: entrypoint } : found
+      if (kind === "image" && OpenAIImages.usesSecondaryKey(info)) {
+        const connection = yield* OpenAIImages.apiConnection(integrations)
+        const key = connection ? yield* integrations.connection.resolve(connection) : undefined
+        if (key?.type !== "key")
+          return yield* new Integration.AuthorizationError({
+            cause: new Error("Select a single OpenAI API key for paid images."),
+          })
+        // Keep the key on the OpenAI API origin and the Codex account headers on ChatGPT.
+        const model = yield* withVariant(info, ref.variant)
+        return yield* fromCatalogMedia(
+          {
+            ...model,
+            package: "@opencode/ai/providers/openai/images",
+            settings: { baseURL: "https://api.openai.com/v1" },
+            headers: undefined,
+          },
+          byKind(kind),
+          key,
+          dependencies,
+        )
+      }
       // `@opencode/ai` exports no protocol modules, so a protocol without an entrypoint can't be loaded.
       if (info.package?.startsWith("@opencode/ai/protocols/")) return yield* unsupported(info)
       const { provider, credential, runtimeInfo } = yield* prepare(info, ref.variant)

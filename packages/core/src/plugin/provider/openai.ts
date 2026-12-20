@@ -5,6 +5,7 @@ import type { SessionRequest } from "@opencode/plugin/effect/session"
 import { Clock, Context, Deferred, Effect, Exit, Option, Schema, Semaphore, Stream } from "effect"
 import type { Server } from "node:http"
 import { App } from "../../app.js"
+import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
 import { Integration } from "../../integration.js"
 import { Model } from "../../model.js"
@@ -18,6 +19,7 @@ import { SessionMessage } from "../../session/message.js"
 import type { PluginInternal } from "../internal.js"
 import { configuredSettings } from "./configured.js"
 import { storedCredential } from "./credential-settings.js"
+import { OpenAIImages } from "./openai-images.js"
 import { OpenAISubscriptionModels } from "./openai-subscription-models.js"
 import { ProviderRefresh } from "./refresh.js"
 
@@ -32,14 +34,11 @@ export const CallbackBindRetryDelay = Context.Reference<number>("@opencode/OpenA
   defaultValue: () => callbackBindRetryDelay,
 })
 const pollingSafetyMargin = 3000
-const codexBaseURL = "https://chatgpt.com/backend-api/codex"
 const browserMethodID = Integration.MethodID.make("chatgpt-browser")
 const headlessMethodID = Integration.MethodID.make("chatgpt-headless")
 // Used when the catalog has no Codex list: Codex rejects gpt-5.5 and older models, including gpt-5.3-codex-spark,
 // for ChatGPT accounts.
 const codexDisallowed = new Set(["gpt-5.6"])
-// The image models the Codex client generates and edits with on the Codex login.
-const codexImageModels = new Set(["gpt-image-2"])
 
 type TokenResponse = {
   id_token: string
@@ -371,18 +370,24 @@ export const OpenAIPersistentRemindersPlugin = define({
 export const OpenAIPlugin = define({
   id: "opencode.provider.openai",
   effect: Effect.fn(function* (ctx) {
+    const integrations = yield* Integration.Service
+    const bus = yield* Bus.Service
     const loading = Semaphore.makeUnsafe(1)
     let chatgpt: Credential.OAuth | undefined
+    let apiImages = false
 
     const load = Effect.fn("OpenAIPlugin.load")(function* () {
       const { credential } = yield* storedCredential(ctx, "openai")
       const previous = chatgpt
+      const hadApiImages = apiImages
       chatgpt =
         credential?.type === "oauth" &&
         (credential.methodID === browserMethodID || credential.methodID === headlessMethodID)
           ? credential
           : undefined
+      apiImages = !!chatgpt && !!(yield* OpenAIImages.apiConnection(integrations))
       return (
+        hadApiImages !== apiImages ||
         (previous === undefined) !== (chatgpt === undefined) ||
         previous?.metadata?.accountID !== chatgpt?.metadata?.accountID
       )
@@ -404,7 +409,7 @@ export const OpenAIPlugin = define({
       providers.update(item.provider.id, (provider) => {
         provider.settings = Provider.mergeOverlay(provider.settings, {
           transport: provider.settings?.transport ?? "websocket",
-          ...(chatgpt ? { baseURL: codexBaseURL } : {}),
+          ...(chatgpt ? { baseURL: OpenAIImages.codexURL } : {}),
           // The ChatGPT backend rejects uncompressed bodies over ~1 MiB and decodes zstd.
           ...(chatgpt && configured?.baseURL === undefined ? { encoding: provider.settings?.encoding ?? "zstd" } : {}),
         })
@@ -417,6 +422,19 @@ export const OpenAIPlugin = define({
       })
     })
     yield* ctx.model.transform((models) => {
+      // The public catalog filters out deprecated models, but Codex still lists this one.
+      if (
+        chatgpt &&
+        plan.current?.has(OpenAIImages.subscription) &&
+        !models.get(Provider.ID.openai, OpenAIImages.subscription)
+      ) {
+        models.update(Provider.ID.openai, OpenAIImages.subscription, (model) => {
+          model.type = "image"
+          model.name = "GPT Image 2 (Codex)"
+          model.package = "@opencode/ai/providers/openai/images"
+          model.capabilities = { tools: false, input: ["text", "image"], output: ["image"] }
+        })
+      }
       for (const model of models.list(Provider.ID.openai)) {
         // ChatGPT-plan tokens only authorize codex-eligible models, and the
         // subscription covers usage, so hide the rest and zero the cost.
@@ -436,6 +454,11 @@ export const OpenAIPlugin = define({
             ]
           }
           if (!chatgpt) return
+          if (draft.type === "image" && OpenAIImages.apiOnly(apiID)) {
+            draft.enabled = draft.enabled && apiImages
+            draft.name = `${draft.name} (API)`
+            return
+          }
           if (plan.current) {
             if (!plan.current.has(draft.id)) {
               draft.enabled = false
@@ -451,7 +474,7 @@ export const OpenAIPlugin = define({
             return
           }
           if (draft.type === "image") {
-            if (codexImageModels.has(apiID)) draft.cost = []
+            if (apiID === OpenAIImages.subscription) draft.cost = []
             else draft.enabled = false
             return
           }
@@ -472,7 +495,7 @@ export const OpenAIPlugin = define({
         Effect.gen(function* () {
           if (!chatgpt) return
           if (evt.baseURL && URL.canParse(evt.baseURL) && new URL(evt.baseURL).origin === "https://api.openai.com")
-            evt.baseURL = codexBaseURL
+            evt.baseURL = OpenAIImages.codexURL
           const session = yield* ctx.session
             .get({ sessionID: evt.sessionID })
             .pipe(Effect.orElseSucceed(() => undefined))
@@ -510,9 +533,11 @@ export const OpenAIPlugin = define({
       })
     for (const name of ["context", "compaction"] as const)
       yield* ctx.session.hook(name, omitOutputLimit, { providerID: Provider.ID.openai })
-    yield* ProviderRefresh.onSwitch(
-      "openai",
-      loading.withPermit(ProviderRefresh.reloadIfChanged(load(), ctx.provider.reload())),
+    // Adding or removing an inactive API key does not switch the chat login.
+    yield* bus.subscribe([Credential.Event.Updated, Credential.Event.Switched]).pipe(
+      Stream.filter((event) => event.data.integrationID === "openai"),
+      Stream.runForEach(() => loading.withPermit(ProviderRefresh.reloadIfChanged(load(), ctx.provider.reload()))),
+      Effect.forkScoped({ startImmediately: true }),
     )
   }),
 } satisfies PluginInternal.InternalPlugin)

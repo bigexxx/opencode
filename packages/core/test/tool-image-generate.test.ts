@@ -19,7 +19,7 @@ import { ImageGenerateTool } from "@opencode/core/tool/plugin/image-generate"
 import { OpenCodeTools } from "@opencode/core/tool/plugin/opencode"
 import { Document, Event, Info } from "@opencode/schema/config"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
-import type { ImageRequest, ImageResult } from "@opencode/schema/generate"
+import type { ImageResult } from "@opencode/schema/generate"
 import { Global } from "@opencode/util/global"
 import { Deferred, Effect, Layer, Schedule, Stream } from "effect"
 import { makeWorker } from "./fixture/machine-worker"
@@ -35,7 +35,7 @@ const JPEG =
   "/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAABaADAAQAAAABAAAAAwAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAAwAFAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAf/aAAwDAQACEQMRAD8A7iiiiv8AQA+XP//Z"
 
 const fixture = {
-  requests: [] as ImageRequest[],
+  requests: [] as Generate.ImageInput[],
   assertions: [] as Permission.AssertInput[],
   checked: [] as Permission.AssertInput[],
   result: { images: [{ type: "image", data: PNG, mime: "image/png" }] } as ImageResult,
@@ -248,6 +248,31 @@ describe("generate_image", () => {
       const missing = yield* run({ prompt: "x" })
       expect(missing.metadata).toMatchObject({ model: "test/painter" })
       expect(missing.output).toContain("gone/model isn't available; used test/painter.")
+    }),
+  )
+
+  it.live("uses Codex by default and never falls back to the secondary API key", () =>
+    Effect.gen(function* () {
+      yield* imageModel("test", "painter")
+      for (const id of ["gpt-image-2.6-flare", "gpt-image-2"])
+        yield* imageModel("openai", id, (model) => {
+          model.settings = { baseURL: "https://chatgpt.com/backend-api/codex" }
+        })
+      const { run, notice } = yield* setup()
+      fixture.failure = new Generate.ProviderRequestError({
+        providerID: "openai",
+        reason: "rate_limit",
+        message: "quota exhausted",
+      })
+      const result = yield* run({ prompt: "x" })
+      expect(result.metadata?.model).toBe("openai/gpt-image-2")
+      expect(yield* notice(result)).toContain("quota exhausted")
+      expect(fixture.requests).toHaveLength(1)
+      fixture.failure = undefined
+      const paid = yield* run({ prompt: "x", model: "openai/gpt-image-2.6-flare" })
+      expect(paid.metadata?.model).toBe("openai/gpt-image-2.6-flare")
+      yield* notice(paid)
+      expect(fixture.requests).toHaveLength(2)
     }),
   )
 
@@ -716,6 +741,76 @@ describe("generate_image", () => {
     }),
   )
 
+  it.live("authorizes GPT Image 2.6 overlays, forwards settings and saves GIF bytes intact", () =>
+    Effect.gen(function* () {
+      yield* imageModel("openai", "gpt-image-2.6-flare")
+      const { run, notice, directory } = yield* setup()
+      const model = "openai/gpt-image-2.6-flare"
+      const images = ["base.png"]
+      for (const file of ["base.png", "overlay.png"])
+        yield* Effect.promise(() => fs.writeFile(path.join(directory, file), Buffer.from(PNG, "base64")))
+      const gif = Buffer.from("GIF89a")
+      fixture.result = { images: [{ type: "image", data: gif.toString("base64"), mime: "image/gif" }] }
+      const options = {
+        outputFormat: "gif",
+        frameCount: 10,
+        frameDurationMs: 150,
+        size: "320x320",
+        quality: "high",
+        complexity: "medium",
+      }
+      const job = yield* run({
+        model,
+        images,
+        prompt: "Loop",
+        openai: { ...options, markup: "overlay.png" },
+        path: "loop.png",
+      })
+      expect(yield* notice(job)).toContain("loop.gif")
+      expect(yield* Effect.promise(() => fs.readFile(path.join(directory, "loop.gif")))).toEqual(gif)
+      expect(fixture.requests[0]?.openai).toMatchObject({ ...options, markup: { data: PNG, mime: "image/png" } })
+      expect(fixture.assertions.filter((item) => item.action === "read").map((item) => item.resources)).toEqual([
+        ["base.png"],
+        ["overlay.png"],
+      ])
+      fixture.deny = "webfetch"
+      const denied = yield* run({ model, images, prompt: "Edit", openai: { mask: "https://example.invalid/mask.png" } })
+      expect(denied.status).toBe("error")
+      expect(fixture.requests).toHaveLength(1)
+    }),
+  )
+
+  it.live("rejects incompatible GPT Image 2.6 settings before starting a paid request", () =>
+    Effect.gen(function* () {
+      yield* imageModel("openai", "gpt-image-2.6-sunburst")
+      yield* imageModel("openai", "gpt-image-2")
+      const { run } = yield* setup("openai")
+      const model = "openai/gpt-image-2.6-sunburst"
+      for (const openai of [
+        { size: "1023x1024" },
+        { size: "128x128" },
+        { size: "3840x3840" },
+        { size: "3840x512" },
+        { outputFormat: "jpeg", background: "transparent" },
+        { outputFormat: "svg", outputCompression: 50 },
+        { svgModel: "author" },
+        { frameCount: 5 },
+        { frameDurationMs: 100 },
+        { outputFormat: "gif", frameCount: 17 },
+        { outputFormat: "gif", frameDurationMs: 1 },
+        { mask: "missing.png" },
+        { markup: "markup.png", mask: "mask.png" },
+      ])
+        expect((yield* run({ model, prompt: "test", openai })).status).toBe("error")
+      const openai = { size: "1536x864" }
+      expect(failure(yield* run({ model, openai, prompt: "x", aspect: "16:9" }))).toContain("without aspect")
+      expect(failure(yield* run({ model: "openai/gpt-image-2", openai, prompt: "x" }))).toContain("explicit")
+      expect(failure(yield* run({ openai, prompt: "x" }))).toContain("explicit")
+      expect(fixture.requests).toEqual([])
+      expect(fixture.assertions).toEqual([])
+    }),
+  )
+
   it.live("rejects an invalid aspect before starting a background job", () =>
     Effect.gen(function* () {
       yield* imageModel("test", "painter")
@@ -752,6 +847,17 @@ describe("defaultModel", () => {
       expect(pick(all, "elsewhere")).toBe("fresh/newest")
       expect(pick(all)).toBe("fresh/newest")
       expect(pick([])).toBeUndefined()
+    }),
+  )
+
+  it.effect("never auto-selects an API image on a Codex login when subscription images are missing", () =>
+    Effect.sync(() => {
+      const paid = {
+        ...info("openai", "gpt-image-2.5-sunburst"),
+        settings: { baseURL: "https://chatgpt.com/backend-api/codex" },
+      }
+      expect(pick([paid], "openai")).toBeUndefined()
+      expect(pick([paid], "openai", true)).toBeUndefined()
     }),
   )
 

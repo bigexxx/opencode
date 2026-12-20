@@ -282,6 +282,11 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
 describe("image and decision generation", () => {
   const catalog = [
     Info.make({
+      ...Info.default(Provider.ID.openai, ID.make("gpt-image-2.6-sunburst")),
+      type: "image",
+      package: "@opencode/ai/providers/openai/images",
+    }),
+    Info.make({
       ...Info.default(Provider.ID.openai, ID.make("gpt-image-1-mini")),
       type: "image",
       package: "@opencode/ai/providers/openai/images",
@@ -450,6 +455,11 @@ describe("image and decision generation", () => {
             request,
             Response.json({ created: 1, data: [{ url: "https://images.example/fox" }] }),
           )
+        if (request.url === "https://api.openai.com/v1/images/edits")
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ data: [{ b64_json: "PHN2Zy8+" }], output_format: "svg" }),
+          )
         if (request.url === "https://api.openai.com/v1/images/generations")
           return HttpClientResponse.fromWeb(
             request,
@@ -521,6 +531,88 @@ describe("image and decision generation", () => {
       expect(result).toMatchObject({
         images: [{ type: "image", data: "aW1hZ2U=", mime: "image/png" }],
         tokens: { input: 9, output: 272 },
+      })
+    }),
+  )
+
+  mediaIt.effect("sends GPT Image 2.6 rendering and GIF settings using Image API field names", () =>
+    Effect.gen(function* () {
+      requests.length = 0
+      const generate = yield* Generate.Service
+      const model = ref("openai", "gpt-image-2.6-sunburst")
+      yield* generate.image({
+        model,
+        prompt: "Loop",
+        openai: {
+          quality: "xhigh",
+          complexity: "low",
+          size: "320x320",
+          outputFormat: "gif",
+          frameCount: 6,
+          frameDurationMs: 120,
+        },
+      })
+      expect(requests[0]?.body).toStrictEqual({
+        model: model.id,
+        prompt: "Loop",
+        quality: "xhigh",
+        complexity: "low",
+        size: "320x320",
+        output_format: "gif",
+        frame_count: 6,
+        frame_duration_ms: 120,
+      })
+      yield* generate.image({
+        model,
+        prompt: "Cutout",
+        openai: { background: "transparent", outputFormat: "webp", outputCompression: 0 },
+      })
+      expect(requests[1]?.body).toStrictEqual({
+        model: model.id,
+        prompt: "Cutout",
+        background: "transparent",
+        output_format: "webp",
+        output_compression: 0,
+      })
+    }),
+  )
+
+  mediaIt.effect("sends GPT Image 2.6 markup as a separate JSON layer and masks as file uploads", () =>
+    Effect.gen(function* () {
+      requests.length = 0
+      const generate = yield* Generate.Service
+      const model = ref("openai", "gpt-image-2.6-sunburst")
+      const images = [{ mime: "image/png", data: "AQID" }]
+      const overlay = { mime: "image/png", data: "BAUG" }
+      const result = yield* generate.image({
+        model,
+        prompt: "Edit",
+        images,
+        openai: { markup: overlay, outputFormat: "svg", svgModel: "author" },
+      })
+      expect(requests[0]?.url).toBe("https://api.openai.com/v1/images/edits")
+      expect(requests[0]?.body).toStrictEqual({
+        model: model.id,
+        prompt: "Edit",
+        output_format: "svg",
+        svg: { model: "author" },
+        store: false,
+        images: [{ image_url: "data:image/png;base64,AQID" }],
+        markup: { image_url: "data:image/png;base64,BAUG" },
+      })
+      expect(result.images[0]?.mime).toBe("image/svg+xml")
+      yield* generate.image({
+        model,
+        prompt: "Edit",
+        images,
+        openai: { mask: overlay, quality: "max", complexity: "medium" },
+      })
+      expect(requests[1]?.url).toBe("https://api.openai.com/v1/images/edits")
+      expect(requests[1]?.body).toMatchObject({
+        "image[]": expect.any(Blob),
+        mask: expect.any(Blob),
+        quality: "max",
+        complexity: "medium",
       })
     }),
   )

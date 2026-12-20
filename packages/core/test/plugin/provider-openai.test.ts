@@ -8,15 +8,17 @@ import { SessionHistory } from "@opencode/core/session/history"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Database } from "@opencode/core/database/database"
 import { SessionMessage } from "@opencode/core/session/message"
-import { Message } from "@opencode/ai/effect"
+import { AI, ai, Message } from "@opencode/ai/effect"
 import { openai } from "@opencode/ai/providers/openai"
 import { describe, expect } from "bun:test"
-import { Context, DateTime, Effect } from "effect"
+import { Context, DateTime, Effect, Layer } from "effect"
+import { HttpClient, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
+import { ModelResolver } from "@opencode/core/model-resolver"
 import { ModelsDev } from "@opencode/core/models-dev"
 import { Bus } from "@opencode/core/bus"
 import { Plugin } from "@opencode/core/plugin"
@@ -308,6 +310,82 @@ describe("OpenAIPlugin", () => {
       expect(yield* enabled("gpt-7")).toBe(true)
       expect(yield* enabled("gpt-5.5")).toBe(false)
     }),
+  )
+
+  it.effect("restores the Codex image model and isolates explicit API images from the active chat login", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Provider.Service
+      const models = yield* Model.Service
+      const credentials = yield* Credential.Service
+      const resolver = yield* ModelResolver.Service
+      const integrationID = Integration.ID.make("openai")
+      const paid = ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"]
+      // The public catalog has dropped gpt-image-2, but the subscription still advertises it.
+      yield* catalog.transform((editor) => {
+        editor.update(Provider.ID.openai, (provider) => {
+          provider.settings = { baseURL: "https://api.openai.com/v1" }
+        })
+        for (const id of paid)
+          editor.models.update(Provider.ID.openai, Model.ID.make(id), (model) => {
+            model.type = "image"
+            model.package = "@opencode/ai/providers/openai/images"
+          })
+      })
+      yield* credentials.create({
+        integrationID,
+        value: Credential.OAuth.make({
+          type: "oauth",
+          methodID: Integration.MethodID.make("chatgpt-browser"),
+          access: "subscription-token",
+          refresh: "refresh",
+          expires: Number.MAX_SAFE_INTEGER,
+          metadata: { accountID: "acct_test" },
+        }),
+      })
+      const plan = subscriptionCatalog({ current: { "openai-codex": [{ id: "gpt-image-2" }] } })
+      yield* addPlugin().pipe(Effect.provideService(ModelsDev.Service, plan))
+      const images = models.available(["image"]).pipe(Effect.map((list) => list.map((item) => String(item.id))))
+      expect(yield* images).toEqual(["gpt-image-2"])
+      const key = yield* credentials.create({
+        integrationID,
+        activate: false,
+        value: Credential.Key.make({ type: "key", key: "image-key" }),
+      })
+      yield* drain
+      expect((yield* images).toSorted()).toEqual(["gpt-image-2", ...paid])
+      const send = Effect.fnUntraced(function* (id: string) {
+        const model = required(yield* resolver.resolveImage(Model.Ref.parse(`openai/${id}`)))
+        const http = HttpClient.make((request) =>
+          Effect.sync(() => {
+            const subscription = id === "gpt-image-2"
+            const base = subscription ? "https://chatgpt.com/backend-api/codex" : "https://api.openai.com/v1"
+            expect(request.url).toBe(`${base}/images/generations`)
+            expect(request.headers.authorization).toBe(subscription ? "Bearer subscription-token" : "Bearer image-key")
+            if (subscription) {
+              expect(request.headers["chatgpt-account-id"]).toBe("acct_test")
+              expect(request.headers.originator).toBe("opencode")
+            } else {
+              expect(request.headers).not.toHaveProperty("chatgpt-account-id")
+              expect(request.headers).not.toHaveProperty("originator")
+            }
+            expect(
+              request.body._tag === "Uint8Array" && JSON.parse(new TextDecoder().decode(request.body.body)).model,
+            ).toBe(id)
+            return HttpClientResponse.fromWeb(request, Response.json({ data: [{ b64_json: "AQID" }] }))
+          }),
+        )
+        yield* ai.image
+          .generate({ model, prompt: "blue circle" })
+          .pipe(Effect.provide(AI.layer.pipe(Layer.fresh)), Effect.provideService(HttpClient.HttpClient, http))
+      })
+      for (const id of paid) yield* send(id)
+      yield* send("gpt-image-2")
+      expect((yield* catalog.get(Provider.ID.openai))?.settings?.baseURL).toBe("https://chatgpt.com/backend-api/codex")
+      yield* credentials.remove(key.id)
+      yield* drain
+      expect(yield* images).toEqual(["gpt-image-2"])
+      expect(yield* resolver.resolveImage(Model.Ref.parse("openai/gpt-image-2.6-flare"))).toBeUndefined()
+    }).pipe(Effect.provide(ModelResolver.layer)),
   )
 
   it.effect("keeps the full OpenAI catalog under an API key connection", () =>

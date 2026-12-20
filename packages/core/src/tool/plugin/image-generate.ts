@@ -20,6 +20,7 @@ import { Job } from "../../job.js"
 import { Mime } from "../../mime.js"
 import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
+import { OpenAIImages } from "../../plugin/provider/openai-images.js"
 import { Session } from "../../session.js"
 import { BackgroundResult } from "../../session/background-result.js"
 import { SessionMessage } from "../../session/message.js"
@@ -59,6 +60,7 @@ const FORMAT_LIST = (() => {
 export const description = [
   "Generates a new image, or edits existing ones.",
   "Only call this when the user asks you to create or edit an image. If you think an image would help but the user didn't ask for one, ask them first instead of generating it.",
+  "GPT Image 2.6 uses the paid OpenAI API. Only select it when explicitly requested; never retry a subscription failure with a paid model.",
   "Images you pass are used as the source to edit, or as references for style and subject.",
   "Each call makes one image. For several images, call it once per image.",
   "It runs in the background: the call starts a job and returns right away, and you are notified automatically when the image is saved, with its path. Never poll, sleep, or check for the file while you wait.",
@@ -81,6 +83,10 @@ export const Input = Schema.Struct({
   }),
   resolution: Schema.optionalKey(Schema.String).annotate({
     description: 'Output size tier, such as "1K", "2K", or "4K".',
+  }),
+  openai: Schema.optionalKey(OpenAIImages.Options).annotate({
+    description:
+      "Only with an explicitly requested openai/gpt-image-2.6-flare or openai/gpt-image-2.6-sunburst. These settings never switch models.",
   }),
   model: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -296,6 +302,16 @@ export const Plugin = {
             Effect.gen(function* () {
               const resolved = yield* resolveModel(input.model, context.sessionID, input.images !== undefined)
               const model = resolved.model
+              const options = input.openai
+              if (options) {
+                if (!input.model || model.providerID !== "openai" || !OpenAIImages.supportsOptions(model.modelID))
+                  return yield* new ToolFailure({
+                    message:
+                      "OpenAI image options require an explicit OpenAI GPT Image 2.6 model. Ask before using the paid API.",
+                  })
+                const message = OpenAIImages.validate(options, input)
+                if (message) return yield* new ToolFailure({ message })
+              }
               if (input.aspect !== undefined && !Schema.is(ImageAspect)(input.aspect))
                 return yield* new ToolFailure({
                   message: `Invalid aspect "${input.aspect}". Use "width:height", such as "16:9" or "1:1".`,
@@ -337,6 +353,13 @@ export const Plugin = {
               const images = input.images
                 ? yield* Effect.forEach(input.images, (image) => readImage(image, context))
                 : undefined
+              const mask = options?.mask ? yield* readImage(options.mask, context) : undefined
+              const markup = options?.markup ? yield* readImage(options.markup, context) : undefined
+              const overlay = mask ?? markup
+              if (overlay && overlay.mime !== "image/png")
+                return yield* new ToolFailure({ message: "Mask and markup must be transparent PNG images." })
+              if (options?.outputFormat === "svg" && images?.some((image) => image.mime === "image/gif"))
+                return yield* new ToolFailure({ message: "SVG edits require PNG, JPEG or WebP inputs." })
 
               // Everything that needs the user or can fail fast happened above; the paid call runs as a background job.
               const run = Effect.gen(function* () {
@@ -349,6 +372,7 @@ export const Plugin = {
                     }),
                     prompt: input.prompt,
                     n: 1,
+                    ...(options ? { openai: { ...options, mask, markup } } : {}),
                     ...(images ? { images } : {}),
                     ...(aspect ? { aspect } : {}),
                     ...(resolution ? { resolution } : {}),
@@ -468,13 +492,19 @@ export const Plugin = {
   }),
 }
 
-/** The newest image model from the session's provider, otherwise the newest available one. */
+/** Prefer subscription images across sessions. A secondary API key is for explicit selections only. */
 export function defaultModel(
   available: readonly Model.Info[],
   input: { readonly providerID?: string; readonly images: boolean },
 ) {
-  const candidates = input.images ? available.filter(acceptsImages) : available
-  return candidates.find((model) => model.providerID === input.providerID) ?? candidates[0]
+  const candidates = available.filter(
+    (model) => (!input.images || acceptsImages(model)) && !OpenAIImages.usesSecondaryKey(model),
+  )
+  return (
+    candidates.find((model) => OpenAIImages.codex(model) && model.id === OpenAIImages.subscription) ??
+    candidates.find((model) => model.providerID === input.providerID) ??
+    candidates[0]
+  )
 }
 
 // Read per field so a later config that sets other experimental options doesn't hide this one.
