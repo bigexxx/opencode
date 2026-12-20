@@ -322,6 +322,9 @@ fn is_divider(t: &Transcript, row: &RowContent) -> bool {
 fn edges_of(t: &Transcript, tiles: bool, row: &RowContent) -> Option<Edges> {
     let part = edges(Who::Agent, Item::Line, LINE_INSET).with_flag(FLAG_ASSISTANT_PART);
     Some(match row {
+        // Let the timestamp use part of the gap before the reply, keeping the prompt and answer together.
+        RowContent::User { message, .. } if super::parts::sent_at(t.messages[*message].id()).is_some() =>
+            edges(Who::User, Item::Line, 0.0).with_bottom(8.0),
         RowContent::User { .. } | RowContent::Pending { .. } | RowContent::UserImages { .. } => edges(Who::User, Item::Line, 0.0),
         RowContent::Notice { message, .. } => match &t.messages[*message as usize] {
             Message::Notice(n) if tiles && !crate::turn_errors::is_divider(n) => TILE_EDGES,

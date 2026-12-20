@@ -154,7 +154,7 @@ impl RowSpec {
             ),
             (quotes, fold_spring),
             [fold.viewport.to_bits(), top.to_bits()],
-            (s.user_status_version(id), md_aux),
+            (s.user_status_version(id), parts::user_time_stamp(id, s.now_minute_ms()), md_aux),
             (turn, more),
         );
         let ver_hash = stamp_cache::hash_content_ver(stamp_cache::TAG_USER, ver);
@@ -410,19 +410,16 @@ impl RowSpec {
                 let images = attachments::view(s, p, id).map_or_else(col, |a| col().w_full().child(a)).pt(*pt);
                 // A file-only prompt has no bubble for its actions, including after
                 // rejection moves it from the inbox into the transcript.
-                let has_words = || match t.hot_index_of(id).and_then(|i| t.messages.get(i)) {
-                    Some(Message::User { text, .. }) => !text.is_blank(),
-                    _ => s.inbox_for(&t.session).is_some_and(|inbox| {
+                let footer = match t.hot_index_of(id).and_then(|i| t.messages.get(i)) {
+                    Some(Message::User { text, .. }) if text.is_blank() && model::user_comments(id).is_empty() =>
+                        parts::user_footer(s, p, id, super::PromptPosition::Delivered),
+                    Some(_) => None,
+                    None if model::user_comments(id).is_empty() && !s.inbox_for(&t.session).is_some_and(|inbox| {
                         inbox.steering().any(|item| item.id == *id && !item.text.trim().is_empty())
-                    }),
+                    }) => parts::user_footer(s, p, id, pending::position(proj, id)),
+                    None => None,
                 };
-                if let Some(status) = s.user_status(p, id)
-                    && parts::pending_tail(proj) != Some(id)
-                    && model::user_comments(id).is_empty()
-                    && !has_words()
-                {
-                    images.child(rune::row().key("actions").w_full().h(20.0).mt(8.0).justify_end().child(status))
-                } else { images }
+                images.children(footer)
             }
             RowContent::ToolImages { start, end, tools } => {
                 let (start, end) = (*start as usize, proj.turn_bounds(*start as usize, *end as usize, false).0);

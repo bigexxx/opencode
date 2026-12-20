@@ -294,6 +294,7 @@ fn spec_sig_inner(
                 *below,
                 top.to_bits(),
                 (host.user_status_version)(id),
+                super::super::parts::user_time_stamp(id, (host.now_minute_ms)()),
                 p_state,
                 quotes,
                 (p_state.is_some() || quotes != 0 || may_fold).then_some(ctx.springing),

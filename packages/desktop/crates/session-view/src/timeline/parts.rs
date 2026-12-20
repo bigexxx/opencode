@@ -6,6 +6,7 @@ mod ui;
 pub use markdown::markdown_view;
 pub(crate) use markdown::markdown_view_find_in;
 pub(super) use markdown::markdown_view_top;
+pub(super) use ui::user_time_stamp;
 
 use opencode_kit::model::{self, InboxItem, Message, Part, Transcript};
 use rune::{Color, El, TextHighlight, TextStyle, Tx, row, text};
@@ -327,12 +328,28 @@ pub fn user_bubble<S: TimelineHost>(
     );
     // A right-click anywhere on the bubble opens the chevron's menu, at the pointer.
     let face = crate::images::menu::on_message::<S>(face, session, id);
-    let status = if position == PromptPosition::PendingTail {
-        None
-    } else {
-        s.user_status(p, id)
-    };
-    ui::wrap_bubble_row(face, status, over, moving_fold)
+    ui::wrap_bubble_row(face, user_footer(s, p, id, position), over, moving_fold)
+}
+
+pub(super) const USER_TIME_H: f32 = 20.0;
+
+pub(super) fn sent_at(id: &str) -> Option<i64> {
+    model::user_created(id).filter(|&ms| ms > 0)
+}
+
+pub(super) fn user_footer<S: TimelineHost>(s: &S, p: &Pal, id: &str, position: PromptPosition) -> Option<El> {
+    if position == PromptPosition::PendingTail {
+        return None;
+    }
+    if let Some(status) = s.user_status(p, id) {
+        return Some(row().key("actions").w_full().h(20.0).mt(8.0).justify_end().child(status));
+    }
+    if position != PromptPosition::Delivered {
+        return None;
+    }
+    let ms = sent_at(id)?;
+    Some(row().key("sent").w_full().h(USER_TIME_H).pt(2.0).px(4.0).justify_end().center_y()
+        .child(ui::message_time(p, ms, s.now_minute_ms())))
 }
 
 const PENDING_H: f32 = 24.0;
@@ -478,25 +495,23 @@ pub(super) fn cache_bytes() -> usize {
 pub(super) fn reply_meta_stamp<S: TimelineHost>(s: &S, t: &Transcript, message: usize) -> u64 {
     let facts = ui::turn_footer_facts(t, message);
     let model_name = facts.model.map(|m| s.model_name(m));
-    let now_min = facts
-        .duration
-        .filter(|&(done, _)| done > 0)
-        .map(|_| s.now_minute_ms());
+    let now_min = facts.completed.map(|_| s.now_minute_ms());
     ui::hash_reply_meta(&facts, model_name, now_min)
 }
 
+pub(super) type MetaItem = (String, bool, Option<String>);
+
 pub(super) fn reply_meta<S: TimelineHost>(
     s: &S,
+    p: &Pal,
     t: &Transcript,
     message: usize,
-) -> Vec<(String, bool, Option<String>)> {
+) -> (Option<El>, Vec<MetaItem>) {
     let facts = ui::turn_footer_facts(t, message);
     let model_name = facts.model.map(|m| s.model_name(m));
-    let now_min = facts
-        .duration
-        .filter(|&(done, _)| done > 0)
-        .map(|_| s.now_minute_ms());
-    ui::build_reply_meta(&facts, model_name, now_min)
+    let now_min = facts.completed.map(|_| s.now_minute_ms());
+    let time = facts.completed.zip(now_min).map(|(ms, now)| ui::message_time(p, ms, now));
+    (time, ui::build_reply_meta(&facts, model_name, now_min))
 }
 
 /// The Sources experiment's chip for the turn ending at `index`, when the experiment is on.

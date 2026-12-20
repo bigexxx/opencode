@@ -3,7 +3,7 @@
 use opencode_kit::model::{Message, Part, Transcript};
 use rune::{El, Tx, row, text};
 
-use super::super::parts::{META, reply_meta, settled_hover, sources_of};
+use super::super::parts::{META, MetaItem, reply_meta, settled_hover, sources_of};
 use super::{render_turn_media, turn_footer_info};
 use crate::TimelineHost;
 use crate::focus::FocusExt as _;
@@ -25,16 +25,16 @@ pub(super) fn footer<S: TimelineHost>(
     // waiting for the last text, or hidden on an older reply.
     let mut tail = row().key("tail").h(COPY).frame_motion(INSTANT);
     if label { tail = tail.child(interrupted_label(p)); }
-    let mut items = row().key("reply-footer-items").h(COPY).gap(4.0).center_y().frame_motion(INSTANT);
+    let mut items = row().key("reply-footer-items").h(COPY).gap(4.0).center_y().shrink().min_w(0.0).frame_motion(INSTANT);
     if let Some(i) = reply {
         let chip = sources.filter(|_| shown || leaving).map(|c| crate::sources_chip::chip(s, p, c));
         let button = copy_button(s, p, &t.session, t.messages[i].id(), shown);
-        let margin = if chip.is_some() { 4.0 } else if label { 0.0 } else { COPY_AT.0 };
-        let mut content = row().key("actions").h(COPY).gap(4.0).center_y().child(button.ml(margin));
-        if shown || leaving {
-            let meta = reply_meta(s, t, i);
-            if !meta.is_empty() { content = content.child(meta_row(p, meta)); }
-        }
+        let (time, meta) = if shown || leaving { reply_meta(s, p, t, i) } else { Default::default() };
+        // Keep the clock outside the hover-only controls, including on earlier replies.
+        let margin = if chip.is_some() { 4.0 } else if label || time.is_some() { 0.0 } else { COPY_AT.0 };
+        items = items.children(time);
+        let mut content = row().key("actions").h(COPY).gap(4.0).center_y().shrink().min_w(0.0).child(button.ml(margin));
+        if !meta.is_empty() { content = content.child(meta_row(p, meta)); }
         items = items.children(chip).child(if keep_copy { content } else { crate::style::hover_reveal(content) });
     }
     if let Some(f) = tracks {
@@ -104,8 +104,8 @@ pub(super) fn copy_button<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &s
 }
 
 /// The footer's "Model · 1s", faint, with optional sent-time tooltip on duration (`opencode#67995`).
-pub(super) fn meta_row(p: &Pal, items: Vec<(String, bool, Option<String>)>) -> El {
-    let mut r = row().key("meta").h(COPY).gap(4.0).center_y().a11y_hidden();
+pub(super) fn meta_row(p: &Pal, items: Vec<MetaItem>) -> El {
+    let mut r = row().key("meta").h(COPY).gap(4.0).center_y().shrink().min_w(0.0).clip_soft(0.0).a11y_hidden();
     for (k, (label, variant, tooltip)) in items.into_iter().enumerate() {
         if k > 0 && !variant {
             r = r.child(text("\u{00b7}").key(format!("sep{k}")).font(META).color(p.faint));

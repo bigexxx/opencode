@@ -251,7 +251,7 @@ fn shape_inner<S: TimelineHost>(s: &S, t: &Transcript, r: &RowSpec, layout: u64,
             layout, &t.session, &r.key, id.as_str(), text,
             [*above, *below, fold_user, open, s.assistive()],
             [top.to_bits(), viewport.to_bits()],
-            quotes, s.user_status_version(id), md_shape,
+            quotes, s.user_status_version(id), super::parts::sent_at(id).is_some(), md_shape,
         )
             .hash(&mut h);
         return Some(h.finish());
@@ -360,7 +360,11 @@ pub(super) fn estimate<S: TimelineHost>(
     if !col_w.is_finite() || col_w < MIN_ESTIMATE_COL_W { return None; }
     match &r.content {
         RowContent::User { message, .. } => match t.messages.get(*message)? {
-            Message::User { id, text, .. } => summary::cached_user_estimate(id, text, col_w, fold_user),
+            Message::User { id, text, .. } => {
+                let height = summary::cached_user_estimate(id, text, col_w, fold_user)?;
+                let footer = if super::parts::sent_at(id).is_some() { super::parts::USER_TIME_H } else { 0.0 };
+                finalize_estimate(height + footer)
+            }
             _ => None,
         },
         RowContent::TurnText { message, part, live: false, .. } => {

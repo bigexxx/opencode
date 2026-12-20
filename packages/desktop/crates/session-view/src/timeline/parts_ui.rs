@@ -3,10 +3,11 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use opencode_i18n::date::{self, Moment, Style};
 use opencode_kit::model::{self, Message, Transcript};
 use rune::{Color, El, col, el, row, text};
 
-use super::{MENU_INSET, PENDING_H, markdown_style};
+use super::{MENU_INSET, META, MetaItem, PENDING_H, markdown_style};
 use crate::palette::Pal;
 use crate::style::INSTANT;
 
@@ -188,7 +189,7 @@ pub(super) fn build_bubble_face(
 }
 
 #[inline(never)]
-pub(super) fn wrap_bubble_row(face: El, status: Option<El>, over: f32, moving_fold: bool) -> El {
+pub(super) fn wrap_bubble_row(face: El, footer: Option<El>, over: f32, moving_fold: bool) -> El {
     // A column sizes the bubble to its longest wrapped line instead of
     // shrinking the unwrapped text to the width limit.
     let lane = col()
@@ -198,23 +199,7 @@ pub(super) fn wrap_bubble_row(face: El, status: Option<El>, over: f32, moving_fo
         .items_end()
         .child(face.max_w_frac(1.0));
     let c = col().w_full().pt(over).child(lane);
-    match status {
-        Some(status) => {
-            let act = row()
-                .key("actions")
-                .w_full()
-                .h(20.0)
-                .mt(8.0)
-                .justify_end()
-                .child(status);
-            c.child(if moving_fold {
-                act.ride_bottom(0.0)
-            } else {
-                act
-            })
-        }
-        None => c,
-    }
+    c.children(footer.map(|f| if moving_fold { f.ride_bottom(0.0) } else { f }))
 }
 
 #[inline(never)]
@@ -265,9 +250,10 @@ fn relative_age(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
+// Share wall-clock conversions across visible rows. Recheck the OS time zone each minute.
 thread_local! {
-    static ABS_CACHE: std::cell::RefCell<(i64, String, std::collections::HashMap<i64, String>)> =
-        std::cell::RefCell::new((i64::MIN, String::new(), std::collections::HashMap::new()));
+    static ABS_CACHE: std::cell::RefCell<(i64, Moment, std::collections::HashMap<i64, Moment>)> =
+        std::cell::RefCell::new((i64::MIN, Moment::default(), std::collections::HashMap::new()));
 }
 
 pub(super) fn rest_trim() {
@@ -281,54 +267,62 @@ pub(super) fn rest_trim() {
 
 pub(super) fn cache_bytes() -> usize {
     ABS_CACHE.with(|c| {
-        c.try_borrow().map_or(0, |g| {
-            let map =
-                g.2.capacity()
-                    .saturating_mul(std::mem::size_of::<i64>() + std::mem::size_of::<String>() + 1);
-            let vals =
-                g.2.values()
-                    .fold(0usize, |a, s| a.saturating_add(s.capacity()));
-            g.1.capacity().saturating_add(map).saturating_add(vals)
-        })
+        c.try_borrow().map_or(0, |g| g.2.capacity() * (std::mem::size_of::<(i64, Moment)>() + 1))
     })
 }
 
-/// Sent-time tooltip on response duration (`SentTimeTooltip`, `message-content.tsx:130-163`, `opencode#67995`).
-/// Caches formatted absolute timestamps per `(at_minute, now_minute, locale)` so repeated row/tail
-/// builds within a minute skip `rune::LocalTime::at` (`localtime_r` / `tzsetwall_basic` on macOS)
-/// while still picking up OS timezone changes at the next minute boundary.
-fn sent_time_tooltip(at_ms: i64, now_ms: i64) -> String {
-    let rel = relative_age(at_ms, now_ms);
-    let at_min = at_ms.div_euclid(60_000);
-    let now_min = now_ms.div_euclid(60_000);
-    let locale_info = opencode_i18n::locale();
-    let locale = locale_info.id();
-    ABS_CACHE.with_borrow_mut(|(cached_min, cached_locale, map)| {
-        if *cached_min != now_min
-            || cached_locale != locale
-            || (map.len() >= 1024 && !map.contains_key(&at_min))
-        {
+fn today(now_min: i64) -> Moment {
+    ABS_CACHE.with_borrow_mut(|(cached_min, now, map)| {
+        if *cached_min != now_min {
             map.clear();
             *cached_min = now_min;
-            if cached_locale != locale {
-                cached_locale.clear();
-                cached_locale.push_str(locale);
-            }
+            *now = crate::turn_errors::moment(rune::LocalTime::at(now_min));
         }
-        let abs = map.entry(at_min).or_insert_with(|| {
-            opencode_i18n::date::format(
-                opencode_i18n::date::Style::MonthDayYearTime,
-                crate::turn_errors::moment(rune::LocalTime::at(at_ms)),
-            )
-        });
-        format!("{rel} \u{00b7} {abs}")
+        *now
     })
+}
+
+pub(in crate::timeline) fn user_time_stamp(id: &str, now_min: i64) -> Option<(i64, i64, i32)> {
+    let ms = super::sent_at(id)?;
+    let now = today(now_min);
+    Some((ms, now.days(), now.offset))
+}
+
+fn local_time(ms: i64) -> Moment {
+    ABS_CACHE.with_borrow_mut(|(_, _, map)| {
+        let minute = ms.div_euclid(60_000);
+        if map.len() >= 1024 && !map.contains_key(&minute) {
+            map.clear();
+        }
+        *map.entry(minute).or_insert_with(|| crate::turn_errors::moment(rune::LocalTime::at(ms)))
+    })
+}
+
+pub(super) fn message_time(p: &Pal, ms: i64, now_min: i64) -> El {
+    let now = today(now_min);
+    let at = local_time(ms);
+    let style = if at.days() == now.days() {
+        Style::Time
+    } else if at.year == now.year {
+        Style::MonthDayTime
+    } else {
+        Style::MonthDayYearTime
+    };
+    let day = date::format(Style::MonthDayYear, at);
+    let seconds = ms.div_euclid(1000).rem_euclid(60);
+    let full = format!("{day} · {:02}:{:02}:{seconds:02}", at.hour, at.minute);
+    text(date::format(style, at))
+        .key("message-time")
+        .font(META.features("\"tnum\""))
+        .color(p.faint)
+        .help(full)
 }
 
 pub(super) struct TurnFooterFacts<'a> {
     pub(super) narrow: bool,
     pub(super) model: Option<&'a model::ModelRef>,
-    pub(super) duration: Option<(i64, i64)>,
+    pub(super) completed: Option<i64>,
+    pub(super) duration: Option<i64>,
     pub(super) tps: Option<f64>,
 }
 
@@ -347,7 +341,7 @@ pub(super) fn turn_footer_facts(t: &Transcript, message: usize) -> TurnFooterFac
         .filter(|m| !m.id.is_empty() || !m.provider.is_empty());
     let prompt = t.prev_turn_boundary_before(message);
     let started = prompt.and_then(|i| match &t.messages[i] {
-        Message::User { id, .. } => model::user_created(id),
+        Message::User { id, .. } => super::sent_at(id),
         _ => None,
     });
     let from = prompt.map_or(0, |i| i + 1);
@@ -362,10 +356,10 @@ pub(super) fn turn_footer_facts(t: &Transcript, message: usize) -> TurnFooterFac
     let done = t.messages[from..end].iter().rev().find_map(|m| match m {
         Message::Assistant(a) => a.completed.get(),
         _ => None,
-    });
+    }).filter(|&ms| ms > 0);
     let duration = done
         .zip(started.or(first_step))
-        .map(|(done, since)| (done, ((done - since).max(0) as f64 / 1000.0).round() as i64));
+        .map(|(done, since)| ((done - since).max(0) as f64 / 1000.0).round() as i64);
     let last = t.messages[message..end]
         .iter()
         .rposition(|m| matches!(m, Message::Assistant(_)))
@@ -374,6 +368,7 @@ pub(super) fn turn_footer_facts(t: &Transcript, message: usize) -> TurnFooterFac
     TurnFooterFacts {
         narrow,
         model,
+        completed: done,
         duration,
         tps,
     }
@@ -401,16 +396,7 @@ pub(super) fn hash_reply_meta(
     } else {
         false.hash(&mut h);
     }
-    if let Some((done, total)) = facts.duration {
-        (
-            true,
-            total,
-            (done > 0).then(|| (done, now_min.unwrap_or(0))),
-        )
-            .hash(&mut h);
-    } else {
-        false.hash(&mut h);
-    }
+    (facts.completed, facts.duration, now_min).hash(&mut h);
     facts.tps.map(f64::to_bits).hash(&mut h);
     h.finish()
 }
@@ -420,7 +406,7 @@ pub(super) fn build_reply_meta(
     facts: &TurnFooterFacts<'_>,
     model_name: Option<String>,
     now_min: Option<i64>,
-) -> Vec<(String, bool, Option<String>)> {
+) -> Vec<MetaItem> {
     let mut items = Vec::new();
     if let Some(m) = facts.model {
         items.push((model_name.unwrap_or_default(), false, None));
@@ -428,8 +414,10 @@ pub(super) fn build_reply_meta(
             items.push((variant, true, None));
         }
     }
-    if let Some((done, total)) = facts.duration {
-        let tip = (done > 0).then(|| sent_time_tooltip(done, now_min.unwrap_or(0)));
+    if let Some(total) = facts.duration {
+        let tip = facts.completed.zip(now_min).map(|(done, now)| {
+            format!("{} · {}", relative_age(done, now), date::format(Style::MonthDayYearTime, local_time(done)))
+        });
         let label = if total < 60 {
             opencode_i18n::t!(
                 "ui.message.duration.seconds",
