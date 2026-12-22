@@ -17,6 +17,7 @@ import { SessionMessageTable } from "./sql.js"
 interface BoundaryInput {
   readonly sessionID: SessionSchema.ID
   readonly messageID: SessionMessage.ID
+  readonly files?: boolean
 }
 
 export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
@@ -31,19 +32,30 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
   const bus = yield* Bus.Service
 
   return yield* Effect.gen(function* () {
-    const next = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID })
+    const revertFiles = input.files !== false
+    const next = yield* plan(database.db, {
+      sessionID: input.session.id,
+      messageID: input.messageID,
+      files: revertFiles,
+    })
     if (input.beforeRestore !== undefined) yield* input.beforeRestore
     const snapshot = yield* Snapshot.Service
-    const original = input.session.revert?.snapshot ?? (yield* snapshot.capture())
-    const restore = targets(input.session, next, input.files)
+    const original = revertFiles
+      ? (input.session.revert?.snapshot ?? (yield* snapshot.capture()))
+      : input.session.revert?.snapshot
+    const restore = targets(input.session, next)
     if (restore.size) yield* snapshot.restore({ files: restore })
-    const paths = input.files === false ? [] : Array.from(next.keys())
-    const files = original
-      ? yield* snapshot.diff({ from: original, to: (yield* snapshot.capture()) ?? original, paths })
-      : []
+    const files =
+      revertFiles && original
+        ? yield* snapshot.diff({
+            from: original,
+            to: (yield* snapshot.capture()) ?? original,
+            paths: Array.from(next.keys()),
+          })
+        : []
     const revert = {
       messageID: input.messageID,
-      snapshot: original,
+      snapshot: revertFiles ? original : undefined,
       files,
     } satisfies SessionSchema.Info["revert"]
     yield* bus.publish(SessionEvent.RevertEvent.Staged, {
@@ -69,8 +81,8 @@ export const preview = Effect.fn("SessionRevert.preview")(function* (input: {
 
   return yield* Effect.gen(function* () {
     const snapshot = yield* Snapshot.Service
-    const next = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID })
-    const restore = targets(input.session, next, input.files)
+    const next = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID, files: input.files })
+    const restore = targets(input.session, next)
     if (!restore.size) return []
     const current = yield* snapshot.capture()
     if (!current) return []
@@ -108,12 +120,12 @@ export const commit = Effect.fn("SessionRevert.commit")(function* (bus: Bus.Inte
 })
 
 // A staged revert's files go back to its original state first; the new boundary's files then take precedence.
-function targets(session: SessionSchema.Info, next: ReadonlyMap<RelativePath, Snapshot.ID>, files?: boolean) {
+function targets(session: SessionSchema.Info, next: ReadonlyMap<RelativePath, Snapshot.ID>) {
   const original = session.revert?.snapshot
   const restore = new Map<RelativePath, Snapshot.ID>(
     original ? (session.revert?.files ?? []).map((file) => [RelativePath.make(file.file), original]) : [],
   )
-  if (files !== false) for (const [file, tree] of next) restore.set(file, tree)
+  for (const [file, tree] of next) restore.set(file, tree)
   return restore
 }
 
@@ -125,6 +137,7 @@ const plan = Effect.fn("SessionRevert.plan")(function* (db: Database.Interface["
     .get()
     .pipe(Effect.orDie)
   if (!boundary) return yield* new MessageNotFoundError(input)
+  if (input.files === false) return new Map<RelativePath, Snapshot.ID>()
   const rows = yield* db
     .select()
     .from(SessionMessageTable)

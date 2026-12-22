@@ -108,13 +108,18 @@ fn decode(bytes: &[u8], query: &str) -> Result<Vec<ResultRow>, String> {
 
 impl Server {
     /// Empty queries list recent sessions. Older servers only expose the title filter.
-    pub fn search_sessions(
+    pub async fn search_sessions(
         &self,
         query: &str,
         directory: Option<&str>,
+        project: Option<&str>,
         archived: bool,
     ) -> Result<Vec<ResultRow>, WireError> {
         let mut scope = format!("archived={archived}&limit=50");
+        if let Some(id) = project {
+            scope.push_str("&project=");
+            scope.push_str(&encode_component(id));
+        }
         if let Some(dir) = directory {
             scope.push_str("&directory=");
             scope.push_str(&encode_component(dir));
@@ -124,11 +129,11 @@ impl Server {
             && let Ok(rows) = self
                 .get_json_with(&format!("/api/experimental/session/search?{scope}&query={encoded}"), |bytes| {
                     decode(bytes, query)
-                })
+                }).await
         {
             return Ok(rows);
         }
-        self.fetch_sessions(&format!("/api/session?parentID=null&{scope}&search={encoded}"))
+        self.fetch_sessions(&format!("/api/session?parentID=null&{scope}&search={encoded}")).await
             .map(|sessions| sessions.into_iter().filter(|s| s.parent.is_none()).map(ResultRow::from).collect())
     }
 }

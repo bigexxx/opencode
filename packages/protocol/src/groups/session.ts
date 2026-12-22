@@ -220,6 +220,9 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           directory: AbsolutePath.pipe(Schema.optional).annotate({
             description: "Only sessions in exactly this directory, as session.list filters it.",
           }),
+          project: Project.ID.pipe(Schema.optional).annotate({
+            description: "Only root sessions in this project.",
+          }),
         }),
         success: Schema.Struct({
           index: Schema.Literals(["ready", "building", "unavailable"]).annotate({

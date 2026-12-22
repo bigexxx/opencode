@@ -8,7 +8,32 @@ use std::sync::OnceLock;
 use opencode_ui::{palette::Pal, style::UI_MED};
 use rune::{Direction, El, Live, LiveText, el, row, text};
 
-use crate::{DictationHost, Phase};
+use crate::{Attempt, Dictation, DictationHost, Event, Heard, Phase, Recording, step};
+
+pub(super) fn start_recording(d: &mut Dictation, attempt: Attempt, record: Recording) {
+    let (cmd, rx) = std::sync::mpsc::channel();
+    let (heard, waker) = (d.heard.clone(), d.waker.clone());
+    let wakes = waker.get().is_some();
+    std::thread::spawn(move || {
+        record(&rx, &mut |h| {
+            let mut queue = heard.lock().unwrap_or_else(|e| e.into_inner());
+            // Keep only the newest frame if the window didn't paint between samples.
+            if let Heard::Spectrum(levels) = h
+                && let Some((id, Heard::Spectrum(last))) = queue.last_mut()
+                && *id == attempt
+            {
+                *last = levels;
+                return;
+            }
+            queue.push((attempt, h));
+            drop(queue);
+            if let Some(wake) = waker.get() {
+                wake();
+            }
+        });
+    });
+    step(d, Event::ThreadStarted { attempt, cmd, wakes });
+}
 
 /// One 64 ms window of DictationMic's 16 kHz mono stream. The original composer's
 /// 24 quarter-octave bands span 100–6400 Hz, rounded to the closest FFT bins.

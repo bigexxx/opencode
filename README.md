@@ -49,9 +49,9 @@ This is an independently maintained fork of [OpenCode](https://github.com/anomal
 
 #### Sessions and Desktop
 
-- **Search across conversations.** Desktop uses the server to rank sessions by matching titles and messages, including subagent conversations. Results show snippets and let you jump to the matching message. Enable `experimental.sqlite_fts` on the server to index message text.
-- **Preview a rewind.** Inspect the file diff before going back to an earlier message. Choose whether to rewind just the conversation or restore the files too.
-- **Read the timeline.** Prompts and replies show local timestamps. Tool cards describe the action and its status, with technical details you can expand. The image viewer switches between fit and actual size.
+- **Search across conversations.** Desktop uses the server to rank matching titles and messages, including subagent conversations. You can filter by project and jump from a snippet to the matching message. Enable `experimental.sqlite_fts` on the server to index message text.
+- **Preview a rewind.** Desktop lists affected files and line counts before you go back to an earlier message. Choose whether to rewind just the conversation or restore the files too.
+- **Read the timeline.** Local timestamps stay visible on prompts and replies. Tool cards describe the action and its status, with technical details you can expand. The image viewer switches between fit and actual size.
 - **Inspect context.** The Context panel estimates input tokens for the last model request and breaks them down by source, including instructions, skills, messages, tool definitions and results, and media.
 - **Track subscription limits.** The session header and usage dialog show remaining weekly allowances for ChatGPT, Claude Code and Fable when available. To share Claude usage with authenticated clients, enable `experimental.claude_subscription_usage` in the server's global config.
 
@@ -59,12 +59,12 @@ This is an independently maintained fork of [OpenCode](https://github.com/anomal
 
 - **Full support for Relay on iPhone and iPad.** [Download Relay for OpenCode on the App Store](https://apps.apple.com/app/relay-for-opencode/id6838230151) and pair it with this fork's server. You can continue Desktop sessions on your phone or tablet, search message history, dictate prompts, preview file changes before a rewind and take control of a Desktop browser tab.
 - **[Dictation](./docs/ios-server-dictation.md).** On macOS, Desktop shows a recording timer and audio levels. Desktop and Relay can send audio through the connected server to OpenAI using the server's API key. `experimental.dictation` supports multiple languages, a custom vocabulary and optional hints from recent session messages.
-- **Browser control.** Set a User-Agent per tab. While a paired client controls a Desktop tab, the agent pauses browser actions in that session.
+- **Browser control.** While a paired client controls a Desktop tab, the agent pauses browser actions in that session. Setting a User-Agent per tab requires this fork's browser engine (revision `76001`). Desktop also accepts upstream engine `76` for standard browsing.
 - **Image generation.** `generate_image` prefers GPT Image 2 through a Codex subscription when available. Explicitly selecting GPT Image 2.6 Flare or Sunburst uses the paid OpenAI API with a separate key. You can set the size, quality, output format, animation settings and edit mask.
 
 #### Terminal and local builds
 
-- **Open a session in Desktop.** Run `opencode session open <sessionID>` or omit the ID inside a session to open the current one. Desktop also accepts `opencode://session/<sessionID>` links.
+- **Open a session in Desktop.** Run `opencode session open <sessionID>` or omit the ID inside a session to open the current one. The command uses Desktop's `opencode://session/<sessionID>` links.
 - **Terminal UI.** The sidebar shows OpenAI allowances and reset times. Compaction summaries identify the model used. Leader sequences work with a Russian keyboard layout, local file links reveal files in the file manager, and the macOS Bun TUI supports [pasting files from Finder](./docs/opentui-fork.md).
 - **macOS packaging.** The [local signing script](./packages/desktop/script/sign-local-macos.py) bundles the matching CLI and signs Desktop with Developer ID. Build with `OPENCODE_DESKTOP_NO_UPDATER=1` to disable automatic updates.
 

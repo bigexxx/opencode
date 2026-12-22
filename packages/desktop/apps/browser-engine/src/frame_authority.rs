@@ -882,7 +882,6 @@ impl EngineCdpLedger {
             let ext_worker = ext_owned_ty
                 && crate::extensions::manifest::extension_id_from_target_url(url)
                     .is_some_and(|id| self.registered_ext_ids.lock().unwrap().contains(id));
-            // The attaching target owns the child session, including inside an OOPIF.
             let detach = self.msg("Target.detachFromTarget", json!({ "sessionId": child }), parent, None);
             if ext_worker
                 && ty == "worker"
@@ -1163,7 +1162,15 @@ fn auto_attach(on: bool) -> Value {
         "autoAttach": on,
         "waitForDebuggerOnStart": on,
         "flatten": true,
-        "filter": [{ "type": "iframe", "exclude": false }, { "type": "worker", "exclude": false }, { "exclude": true }],
+        // Include `worklet` alongside `worker` because Chromium's renderer-side auto-attacher
+        // pauses newly spawned worklets (e.g. `AudioWorklet`) under `waitForDebuggerOnStart`
+        // before evaluating the browser-side `filter`; `on_attached` resumes and detaches them.
+        "filter": [
+            { "type": "iframe", "exclude": false },
+            { "type": "worker", "exclude": false },
+            { "type": "worklet", "exclude": false },
+            { "exclude": true },
+        ],
     })
 }
 

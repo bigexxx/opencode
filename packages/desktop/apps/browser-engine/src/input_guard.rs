@@ -269,6 +269,11 @@ impl InputGuard {
         self.state.active().filter(|op| op.matches_id(msg_id)).map(|op| op.kind.request_id())
     }
 
+    /// Whether an in-flight input target probe is awaiting its CDP reply (or `PROBE_TIMEOUT`).
+    pub(crate) fn has_active_probe(&self) -> bool {
+        self.state.active().is_some_and(|op| op.kind.is_probe())
+    }
+
     fn abort_active_if(
         &mut self,
         tab_id: u64,

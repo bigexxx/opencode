@@ -153,6 +153,7 @@ export interface FindInput {
   readonly archived?: boolean
   /** Only root sessions in exactly this directory, as `session.list` filters it. */
   readonly directory?: string
+  readonly project?: Project.ID
   readonly limit?: number
 }
 
@@ -363,6 +364,7 @@ const findSessions = Effect.fnUntraced(function* (
   const scope = and(
     input.archived ? isNotNull(SessionTable.time_archived) : isNull(SessionTable.time_archived),
     input.directory === undefined ? undefined : eq(SessionTable.directory, input.directory),
+    input.project === undefined ? undefined : eq(SessionTable.project_id, input.project),
   )
   const state = yield* SessionSearchIndex.state(db)
   const index: IndexStatus = !SessionSearchIndex.current(state)

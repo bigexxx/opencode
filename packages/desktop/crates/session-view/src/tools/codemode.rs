@@ -9,15 +9,17 @@
 //! - `repeated_read_tool`: repeated `Read <file> offset=… limit=… ×N` row
 
 use opencode_kit::model::ToolStatus;
+use opencode_ui::virtual_key::{with_prefixed_key, with_u64_key};
 use rune::{El, TextStyle, col, el, row, text};
 use serde_json::Value;
 
-use super::lists::{loaded_item, read_args_summary};
-use super::{Call, Ctx, Display, Press, Trigger, body, disclosure, file_name, still, trigger};
+use super::lists::read_args_summary;
+use super::{Call, Ctx, Display, Press, Trigger, body, file_name, still, trigger};
 use crate::TimelineHost;
 use crate::activity::{BADGE_PX, micro_badge, whisper_tint};
+use crate::focus::FocusExt;
 use crate::palette::Pal;
-use crate::style::{INSTANT, UI, readable};
+use crate::style::{HOVER_FADE, INSTANT, UI, arrow, readable};
 use crate::turns::codemode::split_tool_namespace;
 
 const CHIP_FONT: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(16.0);
@@ -26,70 +28,15 @@ const BADGE_FONT: TextStyle = TextStyle::new(11.0, 530.0)
     .lh(11.0)
     .features("\"tnum\", \"lnum\"");
 
-/// Optical `(dx, dy)` shift in points centering `label`'s rendered glyph ink inside its laid-out
-/// text box at the active display scale (matching `opencode_ui::keycap::optical_offset`), so
-/// `×N` mono glyphs (`×` flush-left, digit right side-bearing) sit dead-center inside the pill.
-fn badge_optical_offset(label: &str, style: TextStyle) -> (f32, f32) {
-    let (w, h) = rune::text::measure(label, &[], style, None);
-    let scale = crate::scroller::device_scale().max(1.0);
-    let f = scale / 8.0;
-    let optical_size = match style.optical_size {
-        rune::OpticalSize::Auto => rune::OpticalSize::Fixed(style.size),
-        other => other,
-    };
-    let at_scale = TextStyle {
-        size: style.size * f,
-        line_height: style.line_height * f,
-        tracking: style.tracking * f,
-        optical_size,
-        ..style
-    };
-    let Some([cx, cy]) = rune::text::ink(label, at_scale)
-        .map(|coarse| coarse.centre().map(|v| v / f))
-        .or_else(|| rune::text::ink(label, style).map(|fine| fine.centre()))
-    else {
-        return (0.0, 0.0);
-    };
-    let snap = |v: f32| (v * scale).round() / scale;
-    (snap(snap(w) / 2.0 - cx), snap(snap(h) / 2.0 - cy))
-}
-
-type BadgeOffsetCache = (
-    u64,
-    rustc_hash::FxHashMap<(u64, u32, &'static str), (f32, f32)>,
-);
-
-fn cached_badge_offset(n: u64, label: &str) -> (f32, f32) {
-    thread_local! {
-        static OFFSETS: std::cell::RefCell<BadgeOffsetCache> =
-            std::cell::RefCell::new((0, rustc_hash::FxHashMap::default()));
-    }
-    let epoch = rune::text::font_epoch();
-    let key = (
-        n,
-        crate::scroller::device_scale().max(1.0).to_bits(),
-        opencode_i18n::locale().id(),
-    );
-    OFFSETS.with_borrow_mut(|(cached_epoch, map)| {
-        if *cached_epoch != epoch {
-            map.clear();
-            *cached_epoch = epoch;
-        } else if let Some(&off) = map.get(&key) {
-            return off;
-        }
-        if map.len() >= 64 {
-            map.clear();
-        }
-        let off = badge_optical_offset(label, BADGE_FONT);
-        map.insert(key, off);
-        off
-    })
+/// Localized `×N` repeat label when `count > 1`.
+pub(super) fn repeat_label(count: Option<u64>) -> Option<String> {
+    let n = count.filter(|&n| n > 1)?;
+    Some(opencode_i18n::t!("ui.timeline.codemode.repeatCount", count = n.to_string()))
 }
 
 /// The repeat badge and its 6 pt gap, when present.
 pub(super) fn repeat_width(count: Option<u64>) -> f32 {
-    count.filter(|&n| n > 1).map_or(0.0, |n| {
-        let label = opencode_i18n::t!("ui.timeline.codemode.repeatCount", count = n.to_string());
+    repeat_label(count).map_or(0.0, |label| {
         rune::text::measure(&label, &[], BADGE_FONT, None).0 + 2.0 * BADGE_PX + 6.0
     })
 }
@@ -97,9 +44,8 @@ pub(super) fn repeat_width(count: Option<u64>) -> f32 {
 /// Compact borderless whisper-tint `×N` count badge for consecutive identical calls collapsed
 /// from a Code Mode loop (`RepeatBadge`, `codemode-tools.tsx:12-22`).
 pub fn repeat_badge(p: &Pal, count: Option<u64>) -> Option<El> {
-    let n = count.filter(|&n| n > 1)?;
-    let label = opencode_i18n::t!("ui.timeline.codemode.repeatCount", count = n.to_string());
-    let (dx, dy) = cached_badge_offset(n, &label);
+    let label = repeat_label(count)?;
+    let (dx, dy) = opencode_ui::keycap::badge_optical_offset(&label, BADGE_FONT);
     Some(
         micro_badge(
             p,
@@ -119,7 +65,7 @@ pub fn repeat_badge(p: &Pal, count: Option<u64>) -> Option<El> {
 
 /// Collapsed activity summary server chip: borderless whisper-tint `20 pt` pill in proportional
 /// `13/20` `UI` font (keeping `g/p/y` descenders clear across fractional scales, matching
-/// `pickers/view.rs`) with `p.text` ink and an `"MCP tool"` hover tooltip.
+/// `opencode-pickers/src/view.rs`) with `p.text` ink and an `"MCP tool"` hover tooltip.
 pub fn namespace_chip(p: &Pal, name: &str) -> El {
     micro_badge(
         p,
@@ -155,6 +101,13 @@ fn called_chip(p: &Pal, name: &str) -> El {
 /// pure-JS scripts, streaming scripts, or >10 fan-out loops. Shows title + concise summary +
 /// optional Failed badge + `</>` view-code button. Only failures show their report inline.
 pub fn script_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { script_tool_impl(s, p, cx, c) }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::render(s, p, cx, c, split_bridge::Kind::Script, opencode_i18n::t!("ui.timeline.script.title")) }
+}
+
+fn script_tool_impl<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let d = Display::of(s, cx, c, false);
     let sum = c.summary();
     let failed = c.script_failed();
@@ -245,6 +198,32 @@ fn script_summary_from(
     format_script_counts(&sum.execute()?.script)
 }
 
+/// Technical parameters are always behind the disclosure, independent of column width.
+pub(crate) fn mcp_min_width(
+    sum: &opencode_kit::model::ToolSummary,
+    _tool_name: &str,
+    _repeat: Option<u64>,
+) -> Option<f32> {
+    sum.input.custom().is_none_or(|ci| ci.arg_count > 0).then_some(f32::INFINITY)
+}
+
+/// Whether `mcp_tool` has args that warrant an expandable parameter card (`codemode-tools.tsx:130-143`),
+/// evaluated directly from [`opencode_kit::model::ToolSummary`] against session `session`'s timeline
+/// column via a boolean `layout_with` predicate so MCP tool rows skip 1 px drag invalidations.
+pub fn mcp_expandable<S: TimelineHost>(
+    s: &S,
+    session: &str,
+    sum: &opencode_kit::model::ToolSummary,
+    tool_name: &str,
+    repeat: Option<u64>,
+) -> bool {
+    match mcp_min_width(sum, tool_name, repeat) {
+        None => false,
+        Some(need) if !need.is_finite() => true,
+        Some(need) => super::lists::column_below(s, session, need),
+    }
+}
+
 fn is_primitive_array(v: &Value) -> Option<&[Value]> {
     let arr = v.as_array()?;
     if arr.is_empty() || arr.len() > 8 {
@@ -253,6 +232,72 @@ fn is_primitive_array(v: &Value) -> Option<&[Value]> {
     arr.iter()
         .all(|x| matches!(x, Value::String(_) | Value::Number(_) | Value::Bool(_)))
         .then_some(arr.as_slice())
+}
+
+#[inline(never)]
+fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, title: El) -> El {
+    let sum = c.summary();
+    let repeat = sum.repeat_count();
+    let id = format!("tool-{}", c.id);
+    let action = super::description::action(c.name);
+    let called = action.as_ref();
+    let mut words = row()
+        .key("words")
+        .gap(6.0)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .child_exit(rune::Transition::none())
+        .child(title);
+    let inline_args = super::description::target(c);
+    if let Some(target) = &inline_args {
+        words = words.child(text(target.clone()).key("target").dir(rune::Direction::Auto)
+            .font(UI).color(p.text).truncate_fade().shrink().min_w(0.0));
+    }
+    if let Some(badge) = repeat_badge(p, repeat) {
+        words = words.child(badge);
+    }
+    let mut button = row()
+        .key(id)
+        .h(28.0)
+        .gap(6.0)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .frame_motion(INSTANT)
+        .child(words);
+    if expandable {
+        let a = el()
+            .key("arrow")
+            .w(16.0)
+            .h(24.0)
+            .center()
+            .frame_motion(INSTANT)
+            .child(arrow(p, d.open()));
+        let mut label = format!("{called} {}", c.name);
+        if let Some(args) = inline_args.filter(|s| !s.is_empty()) {
+            label.push(' ');
+            label.push_str(&args);
+        }
+        if let Some(rep) = repeat_label(repeat) {
+            label.push(' ');
+            label.push_str(&rep);
+        }
+        button = button
+            .child(if d.open() || crate::style::hover_none() {
+                a
+            } else {
+                a.group_opacity(0.0, 1.0)
+            })
+            .role("button")
+            .label(label)
+            .expanded(d.open())
+            .radius(4.0)
+            .focus_default(p)
+            .hover_group_focus()
+            .hover_motion(HOVER_FADE, HOVER_FADE);
+    }
+    button
 }
 
 #[inline(never)]
@@ -285,13 +330,9 @@ fn mcp_params_card(p: &Pal, inp: &Value, copy_btn: El, large_body: &dyn Fn(&str)
                     Value::String(s) => s.clone(),
                     other => other.to_string(),
                 };
-                pills = pills.child(micro_badge(
-                    p,
-                    format!("pill-{idx}"),
-                    whisper_tint(p),
-                    p.border,
-                    text(s).font(CHIP_FONT).color(p.text),
-                ));
+                // `micro_badge` takes `impl Into<String>`; pass `""` and apply `El::key` inline.
+                let badge = micro_badge(p, "", whisper_tint(p), p.border, text(s).font(CHIP_FONT).color(p.text));
+                pills = pills.child(with_u64_key("pill-", idx as u64, |key| badge.key(key)));
             }
             pills
         } else if v.is_array() || v.is_object() {
@@ -313,7 +354,7 @@ fn mcp_params_card(p: &Pal, inp: &Value, copy_btn: El, large_body: &dyn Fn(&str)
                 .radius(4.0)
                 .fill(p.bg_base)
                 .clip_soft(0.0)
-                .child(crate::scroller::scroller(format!("json-{k}")).hidden(vp, inner))
+                .child(with_prefixed_key("json-", k.as_str(), |key| crate::scroller::scroller(key).hidden(vp, inner)))
                 .child(
                     el().key("border")
                         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -354,53 +395,124 @@ fn mcp_params_card(p: &Pal, inp: &Value, copy_btn: El, large_body: &dyn Fn(&str)
         .fill(p.layer1)
         .border(crate::scroller::border_width(0.5), p.border)
         .border_layout()
-        .hover_group()
-        .hover_motion(INSTANT, INSTANT)
+        .hover_group_focus()
         .child(grid)
         .child(
             el().key("copy")
                 .pin(None, Some(4.0), Some(4.0), None)
-                .child(copy_btn.group_opacity(0.0, 1.0)),
+                .child(crate::style::hover_reveal(copy_btn)),
         );
     // Open nested content starts the small gap below the trigger's 16 pt line (16 - 6 = 10 pt,
     // `timeline-next.css:479-484`, matching `tools/console.rs:62`).
     body(card, false, crate::timeline::rhythm::S - 6.0)
 }
 
-/// Keep namespaced calls readable even when all parameters fit on the line.
-/// The raw method and arguments are available by expanding the row.
-pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, true);
-    let t = Trigger {
-        title: super::description::action(c.name),
-        subtitle: super::description::target(c),
-        compact: true,
-        ..Default::default()
+mod ops {
+    use rune::{El, TextStyle};
+    use rune_knobs::Knobs;
+
+    use super::super::lists::loaded_item;
+    use super::super::{Call, Ctx, Display};
+    use super::{CHIP_FONT, mcp_expandable};
+    use crate::TimelineHost;
+    use crate::palette::Pal;
+
+    pub(super) trait CodemodeOps: 'static {
+        fn mcp_expandable(&self, session: &str, c: &Call<'_>) -> bool;
+        fn display_of(&self, cx: Ctx<'_>, c: &Call<'_>, opens: bool) -> Display;
+        fn shimmer(&self, p: &Pal, words: &str, font: TextStyle) -> El;
+        fn wire_disclosure_press(&self, button: El, c: &Call<'_>) -> El;
+        fn source_execute_code_action(&self, p: &Pal, session: &str, c: &Call<'_>) -> Option<El>;
+        fn tool_row_action(&self, p: &Pal, session: &str, c: &Call<'_>) -> Option<El>;
+        fn knobs(&self) -> &Knobs;
+        fn copy_button(&self, p: &Pal, copy_id: String, raw_json: String) -> El;
+        fn large_body(&self, p: &Pal, pretty: &str) -> El;
+        fn loaded_item(&self, p: &Pal, label: &str, values: &[(String, bool)], kind: Option<&str>) -> El;
+    }
+
+    const _: Option<&dyn CodemodeOps> = None;
+
+    impl<S: TimelineHost> CodemodeOps for S {
+        fn mcp_expandable(&self, session: &str, c: &Call<'_>) -> bool {
+            let sum = c.summary();
+            mcp_expandable(self, session, sum, c.name, sum.repeat_count())
+        }
+        fn display_of(&self, cx: Ctx<'_>, c: &Call<'_>, opens: bool) -> Display { Display::of(self, cx, c, opens) }
+        fn shimmer(&self, p: &Pal, words: &str, font: TextStyle) -> El { crate::working::shimmer(self, p, words, font) }
+        fn wire_disclosure_press(&self, button: El, c: &Call<'_>) -> El {
+            button.on_press(crate::disclosure::set::<S>(
+                super::super::key(c.id),
+                super::super::default_open(self, c),
+                format!("tool-{}", c.id),
+            ))
+        }
+        fn source_execute_code_action(&self, p: &Pal, session: &str, c: &Call<'_>) -> Option<El> {
+            super::super::source_execute_code_action(self, p, session, c)
+        }
+        fn tool_row_action(&self, p: &Pal, session: &str, c: &Call<'_>) -> Option<El> {
+            <S as TimelineHost>::tool_row_action(self, p, session, c)
+        }
+        fn knobs(&self) -> &Knobs { <S as TimelineHost>::knobs(self) }
+        fn copy_button(&self, p: &Pal, copy_id: String, raw_json: String) -> El {
+            let glyph = crate::copied::glyph_of(self, &copy_id, 14.0, p.text, &rune_theme_opencode::icons::COPY);
+            crate::copied::icon_button::<S>(
+                p, "copy-btn", copy_id.clone(), crate::copied::is_copied(self, &copy_id),
+                opencode_i18n::t!("ui.message.copy"), true, glyph, raw_json,
+            )
+        }
+        fn large_body(&self, p: &Pal, pretty: &str) -> El {
+            super::super::log::visible::<S>(p, pretty, CHIP_FONT, p.text, false, 16.0)
+        }
+        fn loaded_item(&self, p: &Pal, label: &str, values: &[(String, bool)], kind: Option<&str>) -> El {
+            loaded_item(self, p, label, values, kind)
+        }
+    }
+}
+
+#[inline(never)]
+fn mcp_tool_inner(s: &dyn ops::CodemodeOps, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) -> El {
+    let expandable = s.mcp_expandable(cx.session, c);
+    let d = s.display_of(cx, c, expandable);
+    let called = super::description::action(c.name);
+    let title = if d.busy() {
+        s.shimmer(p, &called, UI).key("title")
+    } else {
+        text(called.into_owned()).key("title").font(UI).color(p.muted)
     };
-    let details = opencode_i18n::t!("ui.tool.activity.technicalDetails");
-    let line = trigger(s, p, cx, c, d, t, Press::Toggle(super::key(c.id)), None).help(details);
-    disclosure(s, line, d, || {
+    let mut button = mcp_trigger_button_face(p, c, d, expandable, title)
+        .child(super::description::badge(p, d.phase));
+    if expandable {
+        button = s.wire_disclosure_press(button, c);
+    }
+    let actions: Vec<El> = s.source_execute_code_action(p, cx.session, c)
+        .into_iter()
+        .chain(s.tool_row_action(p, cx.session, c))
+        .collect();
+    let line = super::action_line(row().key("line").w_full().h(28.0).gap(2.0).center_y(), button, actions);
+    if !expandable {
+        return still(line);
+    }
+    let content = d.mounted().then(|| {
         let inp = c.payload.input();
         let raw_json = serde_json::to_string_pretty(&inp).unwrap_or_else(|_| "{}".into());
-        let copy_id = format!("codemode-params-{}", c.id);
-        let glyph =
-            crate::copied::glyph_of(s, &copy_id, 14.0, p.text, &rune_theme_opencode::icons::COPY);
-        let copy_btn = crate::copied::icon_button::<S>(
-            p,
-            "copy-btn",
-            copy_id.clone(),
-            crate::copied::is_copied(s, &copy_id),
-            opencode_i18n::t!("ui.message.copy"),
-            true,
-            glyph,
-            raw_json,
-        );
-        let large_body =
-            |pretty: &str| super::log::visible::<S>(p, pretty, CHIP_FONT, p.text, false, 16.0);
-        col().w_full()
-            .child(row().gap(6.0).center_y().child(text(details).font(UI).color(p.muted)).child(called_chip(p, c.name)))
+        let copy_btn = s.copy_button(p, format!("codemode-params-{}", c.id), raw_json);
+        let large_body = |pretty: &str| s.large_body(p, pretty);
+        col().w_full().gap(4.0)
+            .child(row().center_y().gap(6.0)
+                .child(text(opencode_i18n::t!("ui.tool.activity.technicalDetails")).font(UI).color(p.muted))
+                .child(called_chip(p, c.name)))
             .child(mcp_params_card(p, &inp, copy_btn, &large_body))
-    })
+    });
+    super::chrome::disclosure_wrap(s.knobs(), line, d.shutting, content)
+}
+
+/// External tool action with its original method and parameters in the details.
+#[inline]
+pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { mcp_tool_inner(s, p, cx, c) }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::render(s, p, cx, c, split_bridge::Kind::Mcp, opencode_i18n::t!("ui.timeline.codemode.called")) }
 }
 
 #[inline(never)]
@@ -413,8 +525,7 @@ fn codemode_search_row_wrap(
     if let Some(b) = repeat {
         left = left.child(b);
     }
-    let mut r = row()
-        .key(format!("tool-{id}"))
+    let mut r = with_prefixed_key("tool-", id, |k| row().key(k))
         .w_full()
         .min_h(28.0)
         .gap(6.0)
@@ -428,58 +539,37 @@ fn codemode_search_row_wrap(
     still(r)
 }
 
-/// Code Mode `search()` catalog discovery row (`CodeModeSearchTool`, `codemode-tools.tsx:230-285`):
-/// `Loaded <namespace> tools` when filtering by namespace, or `Searched tools <query>`.
-pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
+#[inline(never)]
+fn codemode_search_tool_inner(s: &dyn ops::CodemodeOps, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) -> El {
+    let d = s.display_of(cx, c, false);
     let repeat = repeat_badge(p, c.summary().repeat_count());
-    let code_act = super::source_execute_code_action(s, p, cx.session, c);
+    let code_act = s.source_execute_code_action(p, cx.session, c);
     let sum = c.summary();
     let left = if let Some(ns) = sum.namespace() {
         let marker = "__OPENCODE_LOADED_TOOLS__";
         let template = opencode_i18n::t!("ui.timeline.codemode.loadedTools", name = marker);
         let (before, after) = template.split_once(marker).unwrap_or(("Loaded", "tools"));
-        let item = loaded_item(
-            s,
+        let item = s.loaded_item(
             p,
             before.trim(),
             &[(ns.to_owned(), d.busy())],
             Some(after.trim()).filter(|a| !a.is_empty()),
         );
-        row()
-            .key("words")
-            .gap(6.0)
-            .center_y()
-            .shrink()
-            .min_w(0.0)
-            .child(item)
+        row().key("words").gap(6.0).center_y().shrink().min_w(0.0).child(item)
     } else {
-        let query = sum
-            .query()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+        let query = sum.query().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
         let label = opencode_i18n::t!("ui.timeline.codemode.searchedTools");
         let title = if d.busy() {
-            crate::working::shimmer(s, p, label, UI).key("title")
+            s.shimmer(p, label, UI).key("title")
         } else {
             text(label).key("title").font(UI).color(p.muted)
         };
-        let mut w = row()
-            .key("words")
-            .gap(6.0)
-            .center_y()
-            .shrink()
-            .min_w(0.0)
-            .child(title);
+        let mut w = row().key("words").gap(6.0).center_y().shrink().min_w(0.0).child(title);
         if let Some(q) = query {
             w = w.child(
-                readable(
-                    p,
-                    text(q).key("value").font(UI).color(p.text).truncate_fade(),
-                )
-                .shrink()
-                .min_w(0.0),
+                readable(p, text(q).key("value").font(UI).color(p.text).truncate_fade())
+                    .shrink()
+                    .min_w(0.0),
             );
         }
         w
@@ -487,8 +577,25 @@ pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) 
     codemode_search_row_wrap(c.id, left, repeat, code_act)
 }
 
+/// Code Mode `search()` catalog discovery row (`CodeModeSearchTool`, `codemode-tools.tsx:230-285`):
+/// `Loaded <namespace> tools` when filtering by namespace, or `Searched tools <query>`.
+#[inline]
+pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { codemode_search_tool_inner(s, p, cx, c) }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::render(s, p, cx, c, split_bridge::Kind::Search, opencode_i18n::t!("ui.timeline.codemode.searchedTools")) }
+}
+
 /// Code Mode `llm()` row (`CodeModeLlmTool`, `codemode-tools.tsx:288-323`): `Model <subtitle> [×N]`.
 pub fn codemode_llm_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { codemode_llm_tool_impl(s, p, cx, c) }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::render(s, p, cx, c, split_bridge::Kind::Llm, opencode_i18n::t!("ui.timeline.codemode.modelCall")) }
+}
+
+fn codemode_llm_tool_impl<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let d = Display::of(s, cx, c, false);
     let t = Trigger {
         title: opencode_i18n::t!("ui.timeline.codemode.modelCall").into(),
@@ -502,6 +609,13 @@ pub fn codemode_llm_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> 
 /// Repeated `read` call collapsed from a Code Mode loop (`RepeatedReadTool`,
 /// `codemode-tools.tsx:326-358`): `Read app.ts offset=1 limit=2 ×60`.
 pub fn repeated_read_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { repeated_read_tool_impl(s, p, cx, c) }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::render(s, p, cx, c, split_bridge::Kind::RepeatedRead, opencode_i18n::t!("ui.tool.read")) }
+}
+
+fn repeated_read_tool_impl<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let d = Display::of(s, cx, c, false);
     let sum = c.summary();
     let t = Trigger {
@@ -512,4 +626,57 @@ pub fn repeated_read_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) ->
         ..Default::default()
     };
     still(trigger(s, p, cx, c, d, t, Press::None, None))
+}
+
+#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+#[doc(hidden)]
+pub use super::execute::{CodemodeLoadState, has_request, register_host, set_load_state, take_requests};
+#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+#[doc(hidden)]
+pub use split_bridge::install_split_hooks;
+
+#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+mod split_bridge {
+    use std::any::Any;
+    use std::cell::Cell;
+
+    use rune::El;
+
+    use super::{codemode_llm_tool_impl, codemode_search_tool_inner, mcp_tool_inner, repeated_read_tool_impl, script_tool_impl};
+    use crate::TimelineHost;
+    use crate::palette::Pal;
+    use crate::tools::{Call, Ctx, execute};
+
+    #[derive(Clone, Copy)]
+    pub(super) enum Kind { Script, Mcp, Search, Llm, RepeatedRead }
+
+    type ToolRenderFn = fn(&dyn Any, &Pal, Ctx<'_>, &Call<'_>) -> El;
+
+    #[derive(Clone, Copy)]
+    struct SplitHooks { script: ToolRenderFn, mcp: ToolRenderFn, search: ToolRenderFn, llm: ToolRenderFn, repeated_read: ToolRenderFn }
+
+    thread_local! {
+        static HOOKS: Cell<Option<SplitHooks>> = const { Cell::new(None) };
+    }
+
+    fn script_hook<S: TimelineHost>(h: &dyn Any, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) -> El { h.downcast_ref::<S>().map_or_else(rune::el, |s| script_tool_impl(s, p, cx, c)) }
+    fn mcp_hook<S: TimelineHost>(h: &dyn Any, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) -> El { h.downcast_ref::<S>().map_or_else(rune::el, |s| mcp_tool_inner(s, p, cx, c)) }
+    fn search_hook<S: TimelineHost>(h: &dyn Any, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) -> El { h.downcast_ref::<S>().map_or_else(rune::el, |s| codemode_search_tool_inner(s, p, cx, c)) }
+    fn llm_hook<S: TimelineHost>(h: &dyn Any, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) -> El { h.downcast_ref::<S>().map_or_else(rune::el, |s| codemode_llm_tool_impl(s, p, cx, c)) }
+    fn repeated_read_hook<S: TimelineHost>(h: &dyn Any, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) -> El { h.downcast_ref::<S>().map_or_else(rune::el, |s| repeated_read_tool_impl(s, p, cx, c)) }
+
+    pub fn install_split_hooks<S: TimelineHost>() -> bool {
+        let details_missed = execute::install_split_hooks::<S>();
+        HOOKS.set(Some(SplitHooks { script: script_hook::<S>, mcp: mcp_hook::<S>, search: search_hook::<S>, llm: llm_hook::<S>, repeated_read: repeated_read_hook::<S> }));
+        details_missed
+    }
+
+    pub(super) fn render<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx<'_>, c: &Call<'_>, kind: Kind, label: &'static str) -> El {
+        if let Some(h) = HOOKS.get() {
+            let f = match kind { Kind::Script => h.script, Kind::Mcp => h.mcp, Kind::Search => h.search, Kind::Llm => h.llm, Kind::RepeatedRead => h.repeated_read };
+            return f(s, p, cx, c);
+        }
+        execute::request_load();
+        execute::unloaded_row::<S>(p, "cm-split-", c.id, label, 28.0)
+    }
 }

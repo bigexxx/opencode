@@ -16,12 +16,12 @@ fn chrome_tab_later(
     obj: Val,
     id: u64,
     name: &'static str,
+    what: &'static str,
     f: fn(&mut App, u64, &mut Tx),
 ) {
-    let what = ["BrowserTab:", name].concat();
     method(ctx, obj, name, move |ctx, _| {
         if is_builtin_chrome(ctx) {
-            later(ctx, id, &what, f)?;
+            later(ctx, id, what, f)?;
         }
         Ok(Val::UNDEFINED)
     });
@@ -118,6 +118,9 @@ fn open_or_reuse_agent_tab(
         if !scope.is_builtin_browser || scope.tool_sid.is_none() || s.browser_unsupported() {
             return done.complete(Data::Nil);
         }
+        if let Err(err) = scope.check_local_mcp_allowed(s) {
+            return done.reject(err);
+        }
         let Some(sid) = scope.target_session(s, spec.session_id.as_deref()) else {
             return done.complete(Data::Nil);
         };
@@ -144,7 +147,7 @@ fn open_or_reuse_agent_tab(
             if is_preview || before_url != url {
                 s.navigate_browser_tab_with_agent(reused_id, url, true);
             } else {
-                reload_tab(s, reused_id, false);
+                reload_tab(s, reused_id, false, true);
             }
             crate::surfaces::browser::rpc::note_agent_nav(s, reused_id, before_takeovers);
             return done.complete(map([
@@ -259,35 +262,50 @@ pub(super) fn read_file(ctx: &mut HostCtx<'_>, args: DirectArgs<'_>, done: Compl
     })
 }
 
+fn audio_mark(app: &App, id: u64) -> &'static str {
+    match tab_of(app, id).map(|t| t.audio.mark()) {
+        Some(browser_pane::audio::AudioMark::Playing) => "playing",
+        Some(browser_pane::audio::AudioMark::Muted) => "muted",
+        Some(browser_pane::audio::AudioMark::None) | None => "none",
+    }
+}
+
 pub(super) fn tab_methods(ctx: &mut HostCtx<'_>, obj: Val, id: u64) -> JsResult<()> {
     // Strip dots (`Asking`, `Unseen`, `Unnamed`), overlay spotlight (`OverlayAccent`), privacy,
     // and external-open capability (`packages/gui-plugins/src/browser/{model,machine,panel}.ts*`).
-    let bool_getters: [(&str, fn(&App, u64) -> bool); 6] = [
-        ("Asking", App::browser_tab_asking),
-        ("Unseen", App::browser_tab_unseen),
-        ("Unnamed", App::browser_tab_unnamed),
-        ("OverlayAccent", App::browser_overlay_accent),
-        ("IsPrivate", |a, id| tab_of(a, id).is_some_and(|t| t.context.is_isolated() || t.preview.is_some())),
-        ("CanOpenExternally", |a, id| a.browser_tab_external_url(id).is_some()),
+    let bool_getters: [(&'static str, &'static str, fn(&App, u64) -> bool); 7] = [
+        ("Heard", "BrowserTab.Heard", |a, id| a.workspace_panes.browser.host.tab_heard(id)),
+        ("Asking", "BrowserTab.Asking", App::browser_tab_asking),
+        ("Unseen", "BrowserTab.Unseen", App::browser_tab_unseen),
+        ("Unnamed", "BrowserTab.Unnamed", App::browser_tab_unnamed),
+        ("OverlayAccent", "BrowserTab.OverlayAccent", App::browser_overlay_accent),
+        ("IsPrivate", "BrowserTab.IsPrivate", |a, id| tab_of(a, id).is_some_and(|t| t.context.is_isolated() || t.preview.is_some())),
+        ("CanOpenExternally", "BrowserTab.CanOpenExternally", |a, id| a.browser_tab_external_url(id).is_some()),
     ];
-    for (name, f) in bool_getters {
-        tab_getter(ctx, obj, id, name, f, |_, v| Val::bool(v));
+    for (name, what, f) in bool_getters {
+        tab_getter(ctx, obj, id, name, what, f, |_, v| Val::bool(v));
     }
-    tab_getter(ctx, obj, id, "Favicon", |a, id| tab_of(a, id).and_then(|t| t.favicon.clone()), |c, v| opt_str_val(c, v.as_deref()));
+    tab_getter(ctx, obj, id, "Favicon", "BrowserTab.Favicon", |a, id| tab_of(a, id).and_then(|t| t.favicon.clone()), |c, v| opt_str_val(c, v.as_deref()));
+    // The tab's speaker: `none`, `playing` or `muted` (a page that made sound and is muted).
+    tab_getter(ctx, obj, id, "Audio", "BrowserTab.Audio", audio_mark, |c, v| opt_str_val(c, Some(v)));
+    chrome_tab_later(ctx, obj, id, "Mute", "BrowserTab:Mute", |s, id, _| s.workspace_panes.browser.host.set_tab_muted(id, true));
+    chrome_tab_later(ctx, obj, id, "Unmute", "BrowserTab:Unmute", |s, id, _| s.workspace_panes.browser.host.set_tab_muted(id, false));
+    chrome_tab_later(ctx, obj, id, "Reveal", "BrowserTab:Reveal", |s, id, tx| s.reveal_browser_tab(id, tx));
 
     // Shift+Click on the toolbar Reload button triggers hard reload (`panel.tsx:973`).
     method(ctx, obj, "ReloadFromClick", move |ctx, _| {
         if is_builtin_chrome(ctx) {
             let shift = with_app("BrowserTab.ReloadFromClick", |app| Ok(app.workspace_panes.browser.shift_held))?;
+            let agent_driven = !devtools::is_builtin_user(ctx);
             later(ctx, id, "BrowserTab:ReloadFromClick", move |s, id, tx| {
-                reload_tab(s, id, shift || tx.mods().shift);
+                reload_tab(s, id, shift || tx.mods().shift, agent_driven);
             })?;
         }
         Ok(Val::UNDEFINED)
     });
     // Opens the floating "Add page to session" note editor (`panel.tsx:1615-1665`).
-    chrome_tab_later(ctx, obj, id, "OpenNote", |s, id, _| s.open_browser_page_note(id));
-    chrome_tab_later(ctx, obj, id, "OpenExternally", |s, id, tx| {
+    chrome_tab_later(ctx, obj, id, "OpenNote", "BrowserTab:OpenNote", |s, id, _| s.open_browser_page_note(id));
+    chrome_tab_later(ctx, obj, id, "OpenExternally", "BrowserTab:OpenExternally", |s, id, tx| {
         if s.live() {
             if s.browser_tab_external_url(id).is_some() {
                 s.open_browser_tab_externally(id, tx);
@@ -300,7 +318,7 @@ pub(super) fn tab_methods(ctx: &mut HostCtx<'_>, obj: Val, id: u64) -> JsResult<
             }
         }
     });
-    chrome_tab_later(ctx, obj, id, "Focus", |s, id, tx| {
+    chrome_tab_later(ctx, obj, id, "Focus", "BrowserTab:Focus", |s, id, tx| {
         if s.active_browser_tab_id() == Some(id) {
             tx.focus("browser-surface", false);
             s.focus_browser_page(id);
@@ -357,7 +375,10 @@ pub(super) fn tab_methods(ctx: &mut HostCtx<'_>, obj: Val, id: u64) -> JsResult<
         Ok(Val::UNDEFINED)
     });
     method(ctx, obj, "ReloadIgnoreCache", move |ctx, _| {
-        later(ctx, id, "BrowserTab:ReloadIgnoreCache", |s, id, _| reload_tab(s, id, true))?;
+        let agent_driven = !devtools::is_builtin_user(ctx);
+        later(ctx, id, "BrowserTab:ReloadIgnoreCache", move |s, id, _| {
+            reload_tab(s, id, true, agent_driven);
+        })?;
         Ok(Val::UNDEFINED)
     });
     Ok(())

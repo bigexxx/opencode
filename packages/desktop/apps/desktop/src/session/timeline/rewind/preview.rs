@@ -6,10 +6,11 @@ use opencode_kernel::{KernelBuilder, OverlayRegistration, Slot};
 use opencode_ui::dialog::TITLE;
 use opencode_ui::palette::kit;
 use opencode_ui::widgets::{BODY, DialogKind, DialogSize, Fit, button, dialog_card, dialog_window, sized_modal};
-use rune::{Cx, El, Key, Latest, ScrollSpec, Tx, col, row, spacer, text};
+use opencode_kit::async_task::AsyncLatest;
+use rune::{Cx, El, Key, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::ButtonVariant;
 
-use super::{RewindHost, confirm_rewind};
+use opencode_feature_history::rewind::{RewindHost, confirm_rewind};
 use crate::{App, Source};
 
 static PREVIEW: Slot<State> = Slot::new();
@@ -31,12 +32,12 @@ impl Target {
 enum State {
     #[default]
     Closed,
-    Loading(Target, Latest<Option<Vec<String>>>),
+    Loading(Target, AsyncLatest<Option<Vec<String>>>),
     Ready(Target, Option<Vec<String>>),
 }
 
 enum Event {
-    Open(Target, Latest<Option<Vec<String>>>),
+    Open(Target, AsyncLatest<Option<Vec<String>>>),
     Loaded(Option<Vec<String>>),
     Close,
     Choose(bool),
@@ -57,9 +58,9 @@ pub(super) fn open(app: &mut App, session: &str, message: &str, tx: &mut Tx) -> 
     let Source::Live { server, .. } = &*app.source else { return false };
     let server = server.clone();
     let target = Target { server: app.rewind_server().to_owned(), session: session.to_owned(), message: message.to_owned() };
-    let worker = app.launch.inbox_wake.clone().map_or_else(Latest::default, Latest::new);
-    worker.request(format!("/api/experimental/session/{session}/revert/preview?messageID={message}&context=0"), move |path| {
-        let response = server.get_within(&path, Duration::from_secs(15)).ok()?;
+    let worker = app.launch.inbox_wake.clone().map_or_else(AsyncLatest::default, AsyncLatest::new);
+    worker.request(format!("/api/experimental/session/{session}/revert/preview?messageID={message}&context=0"), move |path| async move {
+        let response = server.get_within(&path, Duration::from_secs(15)).await.ok()?;
         let changes = response["data"].as_array()?;
         let mut files: Vec<String> = changes.iter().take(200).filter_map(|change| {
             let file = change["file"].as_str()?;
