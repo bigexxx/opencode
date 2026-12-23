@@ -276,14 +276,12 @@ fn open_project_menu_in(s: &mut App, id: &str, dir: Option<&str>, anchor: String
     let server = crate::servers::runtime::active(s).clone();
     let unread = project_unread(s, &proj).next().is_some();
     let local = matches!(&*s.source, crate::Source::Live { server, .. } if server.is_local());
-    // `ProjectMenuItems` (`home/projects/menu.tsx:28-64`): New session, View history (when
-    // project navigation is on), Import session, Edit project, Reveal in ..., Clear notifications,
-    // separator, Close.
     let mut menu = Menu::new(t!("command.category.project"))
         .min_width(160.0)
         .align(Align::End)
         .gap(6.0)
-        .item(Item::new("new-session", t!("command.session.new")));
+        .item(Item::new("new-session", t!("command.session.new")))
+        .item(Item::new("history", t!("project.browse.history")));
     menu = menu
         .item(Item::new("import", t!("command.session.import")).enabled(!s.project_state.import.importing()))
         .item(Item::new("edit", t!("dialog.project.edit.title")));

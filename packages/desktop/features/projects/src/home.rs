@@ -21,8 +21,10 @@ pub use polling::{list_view, poll, retry};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use opencode_kit::async_task::AsyncLatest;
 use opencode_kit::model::Project;
 use opencode_kit::servers::ServerKey;
+use opencode_kit::session_search::ResultRow;
 use opencode_platform::storage;
 use opencode_servers::ServerConn;
 use opencode_servers::health::{self as server_health, Health};
@@ -74,7 +76,24 @@ pub enum Browser {
     #[default]
     Closed,
     Projects { search: TextEdit, selected: usize, restore_focus: Option<String>, restore_composer: bool },
-    History { search: TextEdit, server: ServerKey, project: Project, sessions: Vec<(String, String)>, selected: usize, restore_focus: Option<String>, restore_composer: bool },
+    History {
+        search: TextEdit,
+        server: ServerKey,
+        project: Project,
+        sessions: Vec<(String, String)>,
+        matches: HistoryMatches,
+        selected: usize,
+        restore_focus: Option<String>,
+        restore_composer: bool,
+    },
+}
+
+/// One query belongs to one open project dialog. Home keeps its own search and selection.
+pub enum HistoryMatches {
+    Idle,
+    Loading(Box<AsyncLatest<Option<Vec<ResultRow>>>>),
+    Ready(Vec<ResultRow>),
+    Failed,
 }
 
 /// An armed `home_load` timer and the event it steps when it fires.

@@ -4,8 +4,11 @@
 //! `#[rune::split("workspace_tools")]` in `crate::new_worktree::split` while `Browser` state stays eager.
 use super::*;
 use crate::new_worktree::split;
+use crate::projects::home::HistoryMatches;
 use crate::{servers::runtime, widgets};
+use opencode_kit::async_task::AsyncLatest;
 use opencode_kit::servers::ServerKey;
+use opencode_kit::session_search::{Context, ResultRow};
 use opencode_search::case_fold::LowerQuery;
 use opencode_ui::popover::ViewportWindow;
 use opencode_ui::virtual_key::{format_index_key, with_prefixed_key, with_stack_key_parts};
@@ -16,6 +19,7 @@ use rustc_hash::FxHashSet;
 pub const OVERLAY_ID: &str = "dialog.home_browse";
 
 const ROW_H: f32 = 32.0;
+const MATCH_H: f32 = 48.0;
 const HEADER_H: f32 = 16.0;
 const ROW_GAP: f32 = 2.0;
 /// Vertical chrome inside the `Normal` dialog card (`padding(16) * 2 + gap(10) * 2 + UI_MED(16) + TextInput(28)`).
@@ -36,11 +40,39 @@ enum Event {
         restore_focus: Option<String>,
         restore_composer: bool,
     },
+    Query(HistoryMatches),
+    Answer(Option<Vec<ResultRow>>),
     Close,
+}
+
+fn apply(state: &mut Browser, event: Event) {
+    if let Browser::History { matches: HistoryMatches::Loading(worker), .. } = state
+        && !matches!(&event, Event::Answer(_))
+    {
+        worker.cancel();
+    }
+    step(state, event);
 }
 
 fn step(state: &mut Browser, event: Event) {
     *state = match event {
+        Event::Query(next) => {
+            match state {
+                Browser::History { matches, selected, .. } => {
+                    *matches = next;
+                    *selected = 0;
+                }
+                Browser::Projects { selected, .. } => *selected = 0,
+                Browser::Closed => {}
+            }
+            return;
+        }
+        Event::Answer(rows) => {
+            if let Browser::History { matches, .. } = state {
+                *matches = rows.map_or(HistoryMatches::Failed, HistoryMatches::Ready);
+            }
+            return;
+        }
         Event::Close => Browser::Closed,
         Event::Browse { restore_focus, restore_composer } => Browser::Projects {
             search: TextEdit::default(),
@@ -53,6 +85,7 @@ fn step(state: &mut Browser, event: Event) {
             server,
             project,
             sessions,
+            matches: HistoryMatches::Idle,
             selected: 0,
             restore_focus,
             restore_composer,
@@ -74,7 +107,7 @@ fn dismiss(s: &mut App, restore: bool, tx: &mut Tx) {
         | Browser::History { restore_focus, restore_composer, .. } => (restore_focus.clone(), *restore_composer),
         Browser::Closed => (None, false),
     };
-    step(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Close);
+    apply(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Close);
     opencode_kernel::AppOverlays::on_overlay_closed(s, OVERLAY_ID);
     tx.instant();
     if !restore {
@@ -94,7 +127,7 @@ pub(crate) fn begin_unloaded_history(s: &mut App, key: &ServerKey, project: &mod
     let was_open = !matches!(s.kernel.slots.untracked(&crate::projects::HOME_STATE).browser, Browser::Closed);
     let (restore_focus, restore_composer) = capture_restore(s, tx);
     s.composer.focused = false;
-    step(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Project {
+    apply(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Project {
         server: key.clone(),
         project: project.clone(),
         sessions: Vec::new(),
@@ -111,7 +144,7 @@ pub(crate) fn begin_unloaded_history(s: &mut App, key: &ServerKey, project: &mod
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 pub(crate) fn close_unloaded_silent(s: &mut App) {
     if !matches!(s.kernel.slots.untracked(&crate::projects::HOME_STATE).browser, Browser::Closed) {
-        step(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Close);
+        apply(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Close);
     }
     opencode_kernel::AppOverlays::on_overlay_closed(s, OVERLAY_ID);
 }
@@ -133,7 +166,7 @@ pub(crate) fn close(s: &mut App, tx: &mut Tx) {
 pub(crate) fn open_impl(s: &mut App, tx: &mut Tx) {
     let (restore_focus, restore_composer) = capture_restore(s, tx);
     s.composer.focused = false;
-    step(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Browse {
+    apply(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Browse {
         restore_focus: restore_focus.clone(),
         restore_composer,
     });
@@ -145,12 +178,13 @@ pub(crate) fn open_impl(s: &mut App, tx: &mut Tx) {
 pub(crate) fn history_impl(s: &mut App, key: &ServerKey, project: &model::Project, tx: &mut Tx) {
     let (restore_focus, restore_composer) = capture_restore(s, tx);
     let sessions = runtime::with_server(s, key, |s| {
-        let mut rows: Vec<_> = s.sessions.iter().filter(|i| !i.is_archived() && i.parent.is_none() && s.project_for_session(i).is_some_and(|p| p.id == project.id)).collect();
+        let mut rows: Vec<_> = s.sessions.iter().filter(|i| !i.is_archived() && i.parent.is_none()
+            && s.project_for_session(i).is_some_and(|p| p.id == project.id && p.directory == project.directory)).collect();
         rows.sort_by_key(|i| std::cmp::Reverse(s.recent_page.active_ms(i)));
         rows.into_iter().map(|i| (i.id.to_string(), title_of(i).to_owned())).collect()
     }).unwrap_or_default();
     s.composer.focused = false;
-    step(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Project {
+    apply(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Project {
         server: key.clone(),
         project: project.clone(),
         sessions,
@@ -174,12 +208,68 @@ pub(crate) fn history(s: &mut App, key: &ServerKey, project: &model::Project, tx
     }
 }
 
+fn query_changed(s: &mut App, tx: &mut Tx) {
+    let browser = &s.kernel.slots.untracked(&crate::projects::HOME_STATE).browser;
+    let next = if let Browser::History { server, project, search, .. } = browser
+        && !search.text.trim().is_empty()
+    {
+        let query = search.text.trim().to_owned();
+        let key = server.clone();
+        // Unversioned folders share the "global" ID. Git projects include all their worktrees.
+        let (directory, project_id) = if project.id.is_empty() || project.id == "global" {
+            (Some(project.directory.clone()), None)
+        } else {
+            (None, Some(project.id.clone()))
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let connection = runtime::live_server_for_key(s, &key);
+        #[cfg(target_arch = "wasm32")]
+        let connection = runtime::with_server_no_snap(s, &key, |s| s.live_server_cloned()).flatten()
+            .filter(|_| !runtime::signed_out(&key));
+        if let Some(server) = connection {
+            let worker = s.launch.inbox_wake.clone().map_or_else(AsyncLatest::default, AsyncLatest::new)
+                .debounce(std::time::Duration::from_millis(150));
+            worker.request(query, move |q| async move {
+                let mut rows = server.search_sessions(&q, directory.as_deref(), project_id.as_deref(), false).await.ok()?;
+                // Older servers may ignore the project parameter.
+                rows.retain(|r| r.session.parent.is_none() && !r.session.is_archived()
+                    && project_id.as_deref().is_none_or(|id| r.session.project.as_str() == id)
+                    && directory.as_deref().is_none_or(|dir| opencode_kit::path::same(dir, &r.session.directory)));
+                Some(rows)
+            });
+            HistoryMatches::Loading(Box::new(worker))
+        } else {
+            HistoryMatches::Idle
+        }
+    } else {
+        HistoryMatches::Idle
+    };
+    apply(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Query(next));
+    tx.read_scroll_offset(SCROLL_KEY, |_: &mut App, pos, tx| {
+        if pos.is_some_and(|p| p.offset[1] > 0.0) {
+            tx.scroll_to(SCROLL_KEY, 0.0, 0.0);
+        } else {
+            tx.live_only();
+        }
+    });
+    tx.instant();
+}
+
+pub(crate) fn poll_history(s: &mut App, tx: &mut Tx) -> bool {
+    let Browser::History { matches: HistoryMatches::Loading(worker), .. } =
+        &s.kernel.slots.untracked(&crate::projects::HOME_STATE).browser else { return false };
+    let Some(rows) = worker.take() else { return false };
+    apply(&mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser, Event::Answer(rows));
+    tx.instant();
+    true
+}
+
 #[derive(Clone, Copy)]
 enum BrowseRow<'a> {
     Project { server: &'a ServerKey, project: &'a model::Project },
     Back,
     NewSession { server: &'a ServerKey, directory: &'a str },
-    Session { server: &'a ServerKey, id: &'a str, title: &'a str },
+    Session { server: &'a ServerKey, id: &'a str, title: &'a str, hit: Option<&'a Context> },
 }
 
 enum ActivatedRow {
@@ -190,6 +280,10 @@ enum ActivatedRow {
 }
 
 impl BrowseRow<'_> {
+    fn height(self) -> f32 {
+        if matches!(self, Self::Session { hit: Some(_), .. }) { MATCH_H } else { ROW_H }
+    }
+
     fn with_key<R>(self, f: impl FnOnce(&str) -> R) -> R {
         match self {
             Self::Project { server, project } => {
@@ -267,14 +361,14 @@ fn for_each_item<'a>(s: &'a App, mut visit: impl FnMut(BrowseItem<'a>) -> bool) 
                 }
             }
         }
-        Browser::History { search, server, project, sessions, .. } => {
-            if !visit(BrowseItem::Row(BrowseRow::Back))
-                || !visit(BrowseItem::Row(BrowseRow::NewSession { server, directory: project.directory.as_str() }))
-                || sessions.is_empty()
+        Browser::History { search, server, project, sessions, matches, .. } => {
+            let q = search.text.trim();
+            if q.is_empty() && (!visit(BrowseItem::Row(BrowseRow::Back))
+                || !visit(BrowseItem::Row(BrowseRow::NewSession { server, directory: project.directory.as_str() })))
             {
                 return;
             }
-            let query = LowerQuery::new(&search.text);
+            let query = LowerQuery::new(q);
             let on_active = server == runtime::active(s);
             let archived_ids: Option<FxHashSet<&'a str>> = if on_active {
                 let archived = s.inbox_archived();
@@ -287,11 +381,22 @@ fn for_each_item<'a>(s: &'a App, mut visit: impl FnMut(BrowseItem<'a>) -> bool) 
                     && (s.session(id).is_some_and(|i| i.is_archived())
                         || archived_ids.as_ref().is_some_and(|set| set.contains(id)))
             };
+            let mut shown = FxHashSet::default();
+            if let HistoryMatches::Ready(rows) = matches {
+                for row in rows {
+                    let id = row.session.id.as_str();
+                    if is_archived(id) || !shown.insert(id) { continue; }
+                    let title = &row.session.title;
+                    if !visit(BrowseItem::Row(BrowseRow::Session { server, id, title, hit: row.context.as_deref() })) {
+                        return;
+                    }
+                }
+            }
             for (id, title) in sessions {
-                if is_archived(id) || !query.matches(title) {
+                if is_archived(id) || !query.matches(title) || shown.contains(id.as_str()) {
                     continue;
                 }
-                if !visit(BrowseItem::Row(BrowseRow::Session { server, id: id.as_str(), title: title.as_str() })) {
+                if !visit(BrowseItem::Row(BrowseRow::Session { server, id, title, hit: None })) {
                     break;
                 }
             }
@@ -320,8 +425,8 @@ fn collect_items(s: &App) -> Collected<'_> {
         }
         match item {
             BrowseItem::Header(_) => content_h += HEADER_H,
-            BrowseItem::Row(_) => {
-                content_h += ROW_H;
+            BrowseItem::Row(row) => {
+                content_h += row.height();
                 row_count += 1;
             }
         }
@@ -402,9 +507,23 @@ fn activate_row(s: &mut App, row: ActivatedRow, tx: &mut Tx) {
             s.new_session_in(&directory, tx);
         }
         ActivatedRow::Session { server, id } => {
+            let Browser::History { search, matches, .. } = &s.kernel.slots.get(&crate::projects::HOME_STATE).browser else { return };
+            let result = match matches {
+                HistoryMatches::Ready(rows) => rows.iter().find(|r| r.session.id == id),
+                _ => None,
+            };
+            let session = result.map(|row| row.session.clone());
+            let hit = result.and_then(|row| row.context.clone());
+            let query = search.text.trim().to_owned();
             dismiss(s, false, tx);
             runtime::switch(s, &server);
-            s.open(&id, tx);
+            if let Some(info) = session && s.session(&id).is_none() {
+                s.sessions.push(info);
+            }
+            s.open(hit.as_ref().map_or(&id, |c| c.session.as_ref()), tx);
+            if let Some(hit) = hit && let Some(message) = &hit.message {
+                s.open_find_at(hit.find_text(&query), message, tx);
+            }
         }
     }
 }
@@ -508,12 +627,21 @@ fn row_el(p: &Pal, item: BrowseRow<'_>, key: &str, active: bool) -> El {
                 s.new_session_in(&directory, tx);
             })
         }
-        BrowseRow::Session { server, id, title } => {
+        BrowseRow::Session { server, id, title, hit } => {
+            let title = opencode_ui::style::single_line_title(title, t!("rune.session.untitled"));
+            let item = if let Some(hit) = hit {
+                let item = col().key(key).role("option").label(title.as_ref())
+                    .description(hit.snippet.text.clone()).focus_selected(active)
+                    .w_full().h(MATCH_H).px(8.0).justify_center().gap(3.0).radius(6.0).hover(p.hover)
+                    .child(text(title.into_owned()).font(UI).color(p.text).truncate())
+                    .child(crate::switcher::snippet_line_parts(p, hit.kind, &hit.snippet, hit.more));
+                if active { item.fill(p.hover) } else { item }
+            } else {
+                option(p, key, &title, active)
+            };
             let (server, id) = (server.clone(), id.to_owned());
-            option(p, key, title, active).on_press(move |s: &mut App, tx: &mut Tx| {
-                dismiss(s, false, tx);
-                runtime::switch(s, &server);
-                s.open(&id, tx);
+            item.on_press(move |s: &mut App, tx: &mut Tx| {
+                activate_row(s, ActivatedRow::Session { server: server.clone(), id: id.clone() }, tx)
             })
         }
     }
@@ -537,11 +665,11 @@ pub(crate) fn view(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
 
 pub(crate) fn view_impl(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
     let home = s.kernel.slots.get(&crate::projects::HOME_STATE);
-    let (edit, hint, selected) = match &home.browser {
+    let (edit, title, hint, selected) = match &home.browser {
         Browser::Closed => return vec![],
-        Browser::Projects { search, selected, .. } => (search, t!("session.new.project.search").to_owned(), *selected),
+        Browser::Projects { search, selected, .. } => (search, t!("project.browse.title").to_owned(), t!("session.new.project.search").to_owned(), *selected),
         Browser::History { search, project, selected, .. } => {
-            (search, t!("home.sessions.search.placeholder.scoped", scope = &project.name), *selected)
+            (search, t!("home.sessions.search.placeholder.scoped", scope = &project.name), t!("home.sessions.search.placeholder").to_owned(), *selected)
         }
     };
     let kit = &crate::palette::kit(p);
@@ -556,10 +684,9 @@ pub(crate) fn view_impl(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
     let mut list = col().key(LIST_KEY).w_full().gap(ROW_GAP).role("listbox");
     let mut y = 0.0_f32;
     let mut row_idx = 0usize;
-    let mut skipped: Option<(usize, usize)> = None;
-    let flush_skipped = |list: El, skipped: &mut Option<(usize, usize)>| -> El {
-        let Some((first, count)) = skipped.take() else { return list };
-        let spacer_h = count as f32 * ROW_H + count.saturating_sub(1) as f32 * ROW_GAP;
+    let mut skipped: Option<(usize, f32)> = None;
+    let flush_skipped = |list: El, skipped: &mut Option<(usize, f32)>| -> El {
+        let Some((first, spacer_h)) = skipped.take() else { return list };
         let mut key_buf = [0u8; 32];
         list.child(
             el().key(format_index_key(b"browse-gap-", first, &mut key_buf))
@@ -581,7 +708,8 @@ pub(crate) fn view_impl(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
             }
             BrowseItem::Row(row_item) => {
                 let is_active = active_index == Some(row_idx);
-                if is_active || window.is_none_or(|w| w.contains(y, ROW_H)) {
+                let height = row_item.height();
+                if is_active || window.is_none_or(|w| w.contains(y, height)) {
                     list = flush_skipped(list, &mut skipped);
                     let row_node = row_item.with_key(|row_key| {
                         if is_active {
@@ -590,12 +718,12 @@ pub(crate) fn view_impl(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
                         row_el(p, row_item, row_key, is_active)
                     });
                     list = list.child(row_node);
-                } else if let Some((_, count)) = &mut skipped {
-                    *count += 1;
+                } else if let Some((_, spacer_h)) = &mut skipped {
+                    *spacer_h += ROW_GAP + height;
                 } else {
-                    skipped = Some((item_idx, 1));
+                    skipped = Some((item_idx, height));
                 }
-                y += ROW_H;
+                y += height;
                 row_idx += 1;
             }
         }
@@ -611,10 +739,7 @@ pub(crate) fn view_impl(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
             Browser::Projects { search, .. } | Browser::History { search, .. } => Some(search),
             Browser::Closed => None,
         })
-        .on_change(|s: &mut App, _: &mut Tx| match &mut s.kernel.slots.get_mut(&crate::projects::HOME_STATE).browser {
-            Browser::Projects { selected, .. } | Browser::History { selected, .. } => *selected = 0,
-            Browser::Closed => {}
-        })
+        .on_change(query_changed)
         .on_key(key_impl)
         .build(kit)
         .key("browse-query");
@@ -624,9 +749,17 @@ pub(crate) fn view_impl(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
         viewport = viewport.on_scroll_offset(|_| {});
     }
     let scroll = session_view::scroller::scroller(SCROLL_KEY).build::<App>(p, viewport, list.label(hint));
-    let card = widgets::dialog_card(p, widgets::DialogKind::Form).label_static(t!("project.browse.title")).padding(16.0).gap(10.0)
+    let card = widgets::dialog_card(p, widgets::DialogKind::Form).label(title.clone()).padding(16.0).gap(10.0)
         .modal_tx(true, close_impl)
-        .child(text(t!("project.browse.title")).font(UI_MED).color(p.text)).child(field).child(scroll);
+        .child(text(title).font(UI_MED).color(p.text).truncate()).child(field).child(scroll);
+    let card = if let Browser::History { matches, .. } = &home.browser && collected.row_count == 0 {
+        let message = match matches {
+            HistoryMatches::Loading(_) => t!("common.loading").to_owned(),
+            HistoryMatches::Failed => t!("project.browse.partial").to_owned(),
+            _ => t!("home.sessions.search.noResults", query = edit.text.trim()),
+        };
+        card.child(text(message).role("status").font(UI).color(p.muted).truncate())
+    } else { card };
     widgets::sized_modal("browse-projects", p, widgets::DialogSize::Normal, widgets::Fit::Anchored, win, card)
 }
 

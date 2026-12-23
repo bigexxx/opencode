@@ -49,7 +49,7 @@ This is an independently maintained fork of [OpenCode](https://github.com/anomal
 
 #### Sessions and Desktop
 
-- **Search across conversations.** Desktop uses the server to rank matching titles and messages, including subagent conversations. You can filter by project and jump from a snippet to the matching message. Enable `experimental.sqlite_fts` on the server to index message text.
+- **Search across conversations.** Desktop uses the server to rank matching titles and messages, including subagent conversations. To search one project, open its menu on Home and choose **View session history…**. Select a snippet to jump to the matching message. Enable `experimental.sqlite_fts` on the server to index message text.
 - **Preview a rewind.** Desktop lists affected files and line counts before you go back to an earlier message. Choose whether to rewind just the conversation or restore the files too.
 - **Read the timeline.** Local timestamps stay visible on prompts and replies. Tool cards describe the action and its status, with technical details you can expand. The image viewer switches between fit and actual size.
 - **Inspect context.** The Context panel estimates input tokens for the last model request and breaks them down by source, including instructions, skills, messages, tool definitions and results, and media.

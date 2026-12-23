@@ -190,7 +190,7 @@ pub(super) fn build_module() -> WorkspaceToolsModule {
         home_search_loading: |s| home_search::home_search_loading(s),
         home_search_active: |s, ids| home_search::home_search_active(s, ids),
         home_search_key: |s, ev, tx| home_search::home_search_key(s, ev, tx),
-        poll_home_search: |s, tx| home_search::poll_home_search(s, tx),
+        poll_home_search: |s, tx| home_search::poll_home_search(s, tx) | browse::poll_history(s, tx),
         #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
         hide_home_project_sessions: hide_home_project_sessions_impl,
         #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
