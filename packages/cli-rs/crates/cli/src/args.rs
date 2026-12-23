@@ -472,6 +472,8 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
             DANGEROUSLY,
         ]),
         Spec::new("session", "Manage sessions").globals(SERVER_FLAGS).commands(&[
+            Spec::new("open", "Open an existing session in OpenCode Desktop")
+                .params(&[Param::Arg(optional("sessionID", "Session ID (defaults to OPENCODE_SESSION_ID)"))]),
             Spec::new("list", "List top-level sessions in the current project, newest first").params(&[
                 Param::Flag(
                     int("max-count", "Limit to N most recent sessions (default: 100)")
@@ -887,6 +889,7 @@ pub struct SessionArgs {
 
 #[derive(Debug)]
 pub enum SessionCommand {
+    Open,
     List(SessionListArgs),
     Delete(SessionDeleteArgs),
     Export(SessionExportArgs),
@@ -1147,6 +1150,7 @@ fn command(path: &[&str], v: &mut Values) -> Option<Command> {
         ["session", rest @ ..] => Command::Session(SessionArgs {
             command: match rest {
                 [] => None,
+                ["open"] => Some(SessionCommand::Open),
                 ["list"] => Some(SessionCommand::List(SessionListArgs {
                     max_count: v.int("max-count").map(saturate),
                     format: SessionListFormat::from_choice(&v.text("format")),

@@ -1472,6 +1472,13 @@ declare module "opencode:plugin" {
     providers?: Record<string, ConfigProviderEncoded>
     identities?: Record<string, ConfigIdentityOidcEncoded | ConfigIdentityCommandEncoded>
     experimental?: {
+      dictation?: {
+        session_keywords?: boolean
+        model?: string
+        languages?: string[]
+        prompt?: string
+        keywords?: string[]
+      }
       portable_shell_scanner?: boolean
       codemode_vm?: boolean
       session_tools?: boolean
@@ -1493,9 +1500,7 @@ declare module "opencode:plugin" {
       home_memory?: boolean
       project_overlay?: boolean
       opencode_api?: boolean
-      compaction_jobs?: boolean
       sqlite_fts?: boolean
-      litellm_gateways?: boolean
       portkey?: boolean
       bifrost?: boolean
       browser_stream_tunnel?: boolean

@@ -220,7 +220,7 @@ fn build_header_bar(
         s.session_untracked(header_target).or(saved.as_ref()),
         t,
         toggle_in_strip,
-        Some(header_ctx),
+        Some((header_target, header_ctx)),
     )
 }
 

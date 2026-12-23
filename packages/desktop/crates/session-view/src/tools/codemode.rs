@@ -8,9 +8,11 @@
 //! - `codemode_llm_tool`: `Model <label>` row
 //! - `repeated_read_tool`: repeated `Read <file> offset=… limit=… ×N` row
 
+use std::rc::Rc;
+
 use opencode_kit::model::ToolStatus;
 use opencode_ui::virtual_key::{with_prefixed_key, with_u64_key};
-use rune::{El, TextStyle, col, el, row, text};
+use rune::{ColorSpan, El, TextStyle, col, el, row, text};
 use serde_json::Value;
 
 use super::lists::read_args_summary;
@@ -31,7 +33,7 @@ const BADGE_FONT: TextStyle = TextStyle::new(11.0, 530.0)
 /// Localized `×N` repeat label when `count > 1`.
 pub(super) fn repeat_label(count: Option<u64>) -> Option<String> {
     let n = count.filter(|&n| n > 1)?;
-    Some(opencode_i18n::t!("ui.timeline.codemode.repeatCount", count = n.to_string()))
+    Some(opencode_i18n::t!("ui.timeline.codemode.repeatCount", count = n))
 }
 
 /// The repeat badge and its 6 pt gap, when present.
@@ -67,34 +69,29 @@ pub fn repeat_badge(p: &Pal, count: Option<u64>) -> Option<El> {
 /// `13/20` `UI` font (keeping `g/p/y` descenders clear across fractional scales, matching
 /// `opencode-pickers/src/view.rs`) with `p.text` ink and an `"MCP tool"` hover tooltip.
 pub fn namespace_chip(p: &Pal, name: &str) -> El {
-    micro_badge(
-        p,
-        format!("ns-{name}"),
-        whisper_tint(p),
-        p.border,
-        text(name.to_owned())
-            .font(UI.lh(crate::activity::BADGE_H))
-            .color(p.text),
-    )
-    .help(opencode_i18n::t!("rune.timeline.mcpTool"))
-    .help_above()
+    // `micro_badge` takes `impl Into<String>`; pass `""` and apply `El::key` inline.
+    let badge = micro_badge(p, "", whisper_tint(p), p.border, text(name).font(UI.lh(crate::activity::BADGE_H)).color(p.text));
+    with_prefixed_key("ns-", name, |k| badge.key(k))
+        .help(opencode_i18n::t!("rune.timeline.mcpTool"))
+        .help_above()
 }
 
 /// Expanded `Called` row chip: borderless whisper-tint monospace pill styling `namespace` in
 /// `p.muted`, `.` in `p.faint`, and `method` in `p.text`.
 fn called_chip(p: &Pal, name: &str) -> El {
-    let mut lbl = text(name.to_owned())
+    let mut lbl = text(name)
         .dir(rune::Direction::Ltr)
         .font(CHIP_FONT)
         .color(p.text);
     if let Some((ns, _)) = split_tool_namespace(name) {
-        let dot = ns.len();
-        lbl = lbl.spans(vec![
-            rune::Span::new(0, dot).color(p.muted),
-            rune::Span::new(dot, dot + 1).color(p.faint),
-        ]);
+        let dot = ns.len() as u32;
+        lbl = lbl.color_spans_shared(Rc::from([
+            ColorSpan::new(0, dot, p.muted),
+            ColorSpan::new(dot, dot + 1, p.faint),
+        ]));
     }
-    micro_badge(p, format!("ns-{name}"), whisper_tint(p), p.border, lbl)
+    let badge = micro_badge(p, "", whisper_tint(p), p.border, lbl);
+    with_prefixed_key("ns-", name, |k| badge.key(k))
 }
 
 /// Unflattened `Script` row (`ScriptTool`, `timeline-next/tools/script.tsx`), used for 0-call
@@ -235,12 +232,9 @@ fn is_primitive_array(v: &Value) -> Option<&[Value]> {
 }
 
 #[inline(never)]
-fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, title: El) -> El {
+fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, title: El, called: &str) -> El {
     let sum = c.summary();
     let repeat = sum.repeat_count();
-    let id = format!("tool-{}", c.id);
-    let action = super::description::action(c.name);
-    let called = action.as_ref();
     let mut words = row()
         .key("words")
         .gap(6.0)
@@ -251,14 +245,13 @@ fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, titl
         .child(title);
     let inline_args = super::description::target(c);
     if let Some(target) = &inline_args {
-        words = words.child(text(target.clone()).key("target").dir(rune::Direction::Auto)
+        words = words.child(text(target.as_str()).key("target").dir(rune::Direction::Auto)
             .font(UI).color(p.text).truncate_fade().shrink().min_w(0.0));
     }
     if let Some(badge) = repeat_badge(p, repeat) {
         words = words.child(badge);
     }
-    let mut button = row()
-        .key(id)
+    let mut button = with_prefixed_key("tool-", c.id, |k| row().key(k))
         .h(28.0)
         .gap(6.0)
         .center_y()
@@ -267,6 +260,11 @@ fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, titl
         .frame_motion(INSTANT)
         .child(words);
     if expandable {
+        let mut label = format!("{called} {}", c.name);
+        if let Some(target) = inline_args.filter(|s| !s.is_empty()) {
+            label.push(' ');
+            label.push_str(&target);
+        }
         let a = el()
             .key("arrow")
             .w(16.0)
@@ -274,11 +272,6 @@ fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, titl
             .center()
             .frame_motion(INSTANT)
             .child(arrow(p, d.open()));
-        let mut label = format!("{called} {}", c.name);
-        if let Some(args) = inline_args.filter(|s| !s.is_empty()) {
-            label.push(' ');
-            label.push_str(&args);
-        }
         if let Some(rep) = repeat_label(repeat) {
             label.push(' ');
             label.push_str(&rep);
@@ -427,7 +420,7 @@ mod ops {
         fn knobs(&self) -> &Knobs;
         fn copy_button(&self, p: &Pal, copy_id: String, raw_json: String) -> El;
         fn large_body(&self, p: &Pal, pretty: &str) -> El;
-        fn loaded_item(&self, p: &Pal, label: &str, values: &[(String, bool)], kind: Option<&str>) -> El;
+        fn loaded_item(&self, p: &Pal, label: &str, values: &[(&str, bool)], kind: Option<&str>) -> El;
     }
 
     const _: Option<&dyn CodemodeOps> = None;
@@ -443,7 +436,7 @@ mod ops {
             button.on_press(crate::disclosure::set::<S>(
                 super::super::key(c.id),
                 super::super::default_open(self, c),
-                format!("tool-{}", c.id),
+                ["tool-", c.id].concat(),
             ))
         }
         fn source_execute_code_action(&self, p: &Pal, session: &str, c: &Call<'_>) -> Option<El> {
@@ -455,15 +448,16 @@ mod ops {
         fn knobs(&self) -> &Knobs { <S as TimelineHost>::knobs(self) }
         fn copy_button(&self, p: &Pal, copy_id: String, raw_json: String) -> El {
             let glyph = crate::copied::glyph_of(self, &copy_id, 14.0, p.text, &rune_theme_opencode::icons::COPY);
+            let copied = crate::copied::is_copied(self, &copy_id);
             crate::copied::icon_button::<S>(
-                p, "copy-btn", copy_id.clone(), crate::copied::is_copied(self, &copy_id),
+                p, "copy-btn", copy_id, copied,
                 opencode_i18n::t!("ui.message.copy"), true, glyph, raw_json,
             )
         }
         fn large_body(&self, p: &Pal, pretty: &str) -> El {
             super::super::log::visible::<S>(p, pretty, CHIP_FONT, p.text, false, 16.0)
         }
-        fn loaded_item(&self, p: &Pal, label: &str, values: &[(String, bool)], kind: Option<&str>) -> El {
+        fn loaded_item(&self, p: &Pal, label: &str, values: &[(&str, bool)], kind: Option<&str>) -> El {
             loaded_item(self, p, label, values, kind)
         }
     }
@@ -477,9 +471,9 @@ fn mcp_tool_inner(s: &dyn ops::CodemodeOps, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) 
     let title = if d.busy() {
         s.shimmer(p, &called, UI).key("title")
     } else {
-        text(called.into_owned()).key("title").font(UI).color(p.muted)
+        text(called.as_ref()).key("title").font(UI).color(p.muted)
     };
-    let mut button = mcp_trigger_button_face(p, c, d, expandable, title)
+    let mut button = mcp_trigger_button_face(p, c, d, expandable, title, &called)
         .child(super::description::badge(p, d.phase));
     if expandable {
         button = s.wire_disclosure_press(button, c);
@@ -495,7 +489,7 @@ fn mcp_tool_inner(s: &dyn ops::CodemodeOps, p: &Pal, cx: Ctx<'_>, c: &Call<'_>) 
     let content = d.mounted().then(|| {
         let inp = c.payload.input();
         let raw_json = serde_json::to_string_pretty(&inp).unwrap_or_else(|_| "{}".into());
-        let copy_btn = s.copy_button(p, format!("codemode-params-{}", c.id), raw_json);
+        let copy_btn = s.copy_button(p, ["codemode-params-", c.id].concat(), raw_json);
         let large_body = |pretty: &str| s.large_body(p, pretty);
         col().w_full().gap(4.0)
             .child(row().center_y().gap(6.0)
@@ -552,12 +546,12 @@ fn codemode_search_tool_inner(s: &dyn ops::CodemodeOps, p: &Pal, cx: Ctx<'_>, c:
         let item = s.loaded_item(
             p,
             before.trim(),
-            &[(ns.to_owned(), d.busy())],
+            &[(ns, d.busy())],
             Some(after.trim()).filter(|a| !a.is_empty()),
         );
         row().key("words").gap(6.0).center_y().shrink().min_w(0.0).child(item)
     } else {
-        let query = sum.query().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        let query = sum.query().map(str::trim).filter(|s| !s.is_empty());
         let label = opencode_i18n::t!("ui.timeline.codemode.searchedTools");
         let title = if d.busy() {
             s.shimmer(p, label, UI).key("title")

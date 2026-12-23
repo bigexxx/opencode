@@ -66,7 +66,7 @@ This is an independently maintained fork of [OpenCode](https://github.com/anomal
 
 #### Terminal and local builds
 
-- **Open a session in Desktop.** Run `opencode session open <sessionID>` or omit the ID inside a session to open the current one. The command uses Desktop's `opencode://session/<sessionID>` links.
+- **Open a session in Desktop.** Run `opencode session open <sessionID>` or omit the ID inside a session to open the current one. The command uses Desktop's `opencode://session/<sessionID>` links. The native Rust CLI delegates this command to the fork's TypeScript companion (`opencode-server` or `opencode`).
 - **Terminal UI.** The sidebar shows OpenAI allowances and reset times. Compaction summaries identify the model used. Leader sequences work with a Russian keyboard layout, local file links reveal files in the file manager, and the macOS Bun TUI supports [pasting files from Finder](./docs/opentui-fork.md).
 - **macOS packaging.** The [local signing script](./packages/desktop/script/sign-local-macos.py) bundles the matching CLI and signs Desktop with Developer ID. Build with `OPENCODE_DESKTOP_NO_UPDATER=1` to disable automatic updates.
 

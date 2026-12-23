@@ -160,7 +160,7 @@ mod tests {
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
         let name = ptsname(&master, Vec::new()).unwrap();
-        let slave = open(name.as_c_str(), OFlags::RDWR | OFlags::NOCTTY, Mode::empty()).unwrap();
+        let slave = open(name.as_c_str(), OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK, Mode::empty()).unwrap();
         let slave: &'static std::os::fd::OwnedFd = Box::leak(Box::new(slave));
         let fd = slave.as_fd();
         let cooked = tcgetattr(fd).unwrap().local_modes;
@@ -169,6 +169,9 @@ mod tests {
         assert!(!tcgetattr(fd).unwrap().local_modes.contains(LocalModes::ICANON));
         // A shutdown step runs on the signal thread while the prompt still holds raw mode.
         std::thread::spawn(restore).join().unwrap();
+        // Darwin sets PENDIN when restoring ICANON until the next read processes pending input.
+        #[cfg(target_os = "macos")]
+        assert_eq!(rustix::io::read(fd, &mut [0u8; 1]), Err(rustix::io::Errno::AGAIN));
         assert_eq!(tcgetattr(fd).unwrap().local_modes, cooked);
         drop(raw);
         assert!(active().is_empty());

@@ -283,9 +283,12 @@ fn a_measure_counts_no_free_of_what_came_before_it() {
         let barrier = &barrier;
         scope.spawn(move || {
             barrier.wait();
+            barrier.wait();
             drop(before);
             barrier.wait();
         });
+        // Initialize the barrier's platform synchronization objects outside the measurement.
+        barrier.wait();
         let measure = measure();
         barrier.wait();
         barrier.wait();

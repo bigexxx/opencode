@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::*;
 
 // ---------------------------------------------------------------------------------------------
@@ -9,18 +11,18 @@ pub(super) fn field(s: &App, p: &Pal, selected: Option<&model::Project>, width: 
     let open = s.home_search_open();
     let open_search = open.then(|| {
         let results = s.home_search_results(selected);
-        let ids: Vec<String> = results.iter().map(|r| r.id.to_string()).collect();
-        let active = s.home_search_active(&ids);
+        let active = s.home_search_active(&results);
         (results, active)
     });
-    let active_key = open_search.as_ref().and_then(|(_, active)| active.as_deref()).map(|id| format!("sr-{id}"));
     let placeholder = placeholder(s, selected);
-    let input = session_view::style::field(&s.search, HOME)
-        .key("search-input")
-        // Named by its placeholder, which goes once a letter is typed.
-        .label(placeholder.to_owned());
-    let input = match active_key {
-        Some(key) => input.active_descendant(key),
+    let input = session_view::style::field(&s.search, HOME).key("search-input");
+    // Named by its placeholder, which goes once a letter is typed.
+    let input = match &placeholder {
+        Cow::Borrowed(label) => input.label_static(*label),
+        Cow::Owned(label) => input.label(label.as_str()),
+    };
+    let input = match open_search.as_ref().and_then(|(results, active)| results.get((*active)?)) {
+        Some(ses) => opencode_ui::virtual_key::with_prefixed_key("sr-", ses.id.as_str(), |k| input.active_descendant(k)),
         None => input,
     };
     // Not `search`: that key is the titlebar's and the sidebar's Search sessions button.
@@ -82,7 +84,7 @@ pub(super) fn field(s: &App, p: &Pal, selected: Option<&model::Project>, width: 
                 .child(icon(&ic::CLOSE, glyph).color(p.icon_muted)),
         );
     }
-    // searchScope: the project picker in the field (oute.tsx scoped).
+    // searchScope: the project picker in the field (route.tsx scoped).
     if scoped {
         if !s.search.text.is_empty() {
             field = field.child(el().key("scope-divider").mx(2.0).w(1.0).h(16.0).fill(p.border_muted).a11y_hidden());
@@ -93,20 +95,21 @@ pub(super) fn field(s: &App, p: &Pal, selected: Option<&model::Project>, width: 
     let Some((results, active)) = open_search else {
         return root.child(field);
     };
-    root.child(panel(s, p, selected, &results, active.as_deref(), width, window_h, narrow)).child(field)
+    let active_id = active.and_then(|i| results.get(i)).map(|ses| ses.id.as_str());
+    root.child(panel(s, p, selected, &results, active_id, width, window_h, narrow)).child(field)
 }
 
 /// `search.ts:101-113`: "Search sessions in <project>" for a selected project; with several
 /// servers, "Search sessions in <server>"; else "Search sessions".
-fn placeholder(s: &App, selected: Option<&model::Project>) -> String {
+fn placeholder(s: &App, selected: Option<&model::Project>) -> Cow<'static, str> {
     if let Some(proj) = selected {
-        return opencode_i18n::t!("home.sessions.search.placeholder.scoped", scope = proj.name);
+        return Cow::Owned(opencode_i18n::t!("home.sessions.search.placeholder.scoped", scope = proj.name));
     }
     let key = crate::projects::home::server(s);
     let servers = &s.kernel.slots.get(&crate::projects::HOME_STATE).servers;
     match servers.iter().find(|v| v.key == key).filter(|_| servers.len() > 1) {
-        Some(v) => opencode_i18n::t!("home.sessions.search.placeholder.scoped", scope = v.label),
-        None => opencode_i18n::t!("home.sessions.search.placeholder").into(),
+        Some(v) => Cow::Owned(opencode_i18n::t!("home.sessions.search.placeholder.scoped", scope = v.label)),
+        None => Cow::Borrowed(opencode_i18n::t!("home.sessions.search.placeholder")),
     }
 }
 
@@ -117,21 +120,13 @@ fn panel(s: &App, p: &Pal, selected: Option<&model::Project>, results: &[&Sessio
     let show_project = selected.is_none();
     // A result: `pl-[18px] pr-6`, the avatar and `gap-1.5`, inside the panel 12 wider than the field.
     let labels_w = (width + 12.0 - 18.0 - 24.0 - 16.0 - if cfg!(target_arch = "wasm32") { 8.0 } else { 6.0 }).max(0.0);
+    #[cfg(not(target_arch = "wasm32"))]
     let partial = s.indexing_history(crate::fulltext::Surface::Home);
-    let body = if partial && results.is_empty() {
-        el()
-    } else if s.home_search_loading() && results.is_empty() {
-        // `px-4 py-3`, a 16 pt Loader.
-        row().key("home-search-loading").w_full().px(16.0).py(12.0).center().child(rune_kit::Loader::new().size(16.0).build(&crate::palette::kit(p)))
-    } else if results.is_empty() {
-        // `my-1.5 px-4 pb-2`, 13/16 muted.
-        row()
-            .key("home-search-empty")
-            .w_full()
-            .px(16.0)
-            .pb(8.0)
-            .my(6.0)
-            .child(text(opencode_i18n::t!("home.sessions.search.noResults", query = s.search.text.trim())).font(UI).color(p.muted).truncate())
+    let body = if results.is_empty() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if partial { el() } else { empty_body(s, p) }
+        #[cfg(target_arch = "wasm32")]
+        empty_body(s, p)
     } else {
         let snap = super::list::HomeStatusSnap::of(s);
         let rows = col()
@@ -165,7 +160,7 @@ fn panel(s: &App, p: &Pal, selected: Option<&model::Project>, results: &[&Sessio
                 ),
             )
     };
-    col()
+    let out = col()
         .key("home-search-panel")
         .role("listbox")
         .label_static(opencode_i18n::t!("home.sessions.search.sessions"))
@@ -178,9 +173,27 @@ fn panel(s: &App, p: &Pal, selected: Option<&model::Project>, results: &[&Sessio
         .motion(rune::Spring::NONE)
         // Presses in the panel keep the field focused, so it stays open until a result opens.
         .keeps_text_selection()
-        .child(body)
-        .children(partial.then(|| row().key("home-search-indexing").role("status").px(18.0).pb(8.0)
-            .child(text(opencode_i18n::t!("rune.search.partial")).font(session_view::style::UI_SMALL).color(p.muted))))
+        .child(body);
+    #[cfg(not(target_arch = "wasm32"))]
+    let out = out.children(partial.then(|| row().key("home-search-indexing").role("status").px(18.0).pb(8.0)
+        .child(text(opencode_i18n::t!("rune.search.partial")).font(session_view::style::UI_SMALL).color(p.muted))));
+    out
+}
+
+fn empty_body(s: &App, p: &Pal) -> El {
+    if s.home_search_loading() {
+        // `px-4 py-3`, a 16 pt Loader.
+        row().key("home-search-loading").w_full().px(16.0).py(12.0).center().child(rune_kit::Loader::new().size(16.0).build(&crate::palette::kit(p)))
+    } else {
+        // `my-1.5 px-4 pb-2`, 13/16 muted.
+        row()
+            .key("home-search-empty")
+            .w_full()
+            .px(16.0)
+            .pb(8.0)
+            .my(6.0)
+            .child(text(opencode_i18n::t!("home.sessions.search.noResults", query = s.search.text.trim())).font(UI).color(p.muted).truncate())
+    }
 }
 
 pub(super) fn excerpt<'a>(s: &'a App, id: &str) -> Option<(opencode_search::fulltext::Kind, &'a opencode_search::fulltext::Snippet, usize)> {

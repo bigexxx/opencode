@@ -1,16 +1,23 @@
 //! A palette row's line of context: which full text row a session shows, and how the line draws.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
+#[cfg(target_arch = "wasm32")]
+use std::marker::PhantomData;
+use std::rc::Rc;
 
 use opencode_i18n::t;
 use opencode_search::fulltext::{Kind as FullTextKind, Snippet};
 use opencode_ui::palette::Pal;
 use opencode_ui::style::UI_SMALL;
-use rune::{Direction, El, Span, row, text};
+use rune::El;
+use rune::{ColorSpan, Direction, row, text};
 
 use super::META;
 use crate::FullTextRow;
-use crate::entries::{Action, Entry, contains_fold};
+use crate::entries::Entry;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::entries::{Action, contains_fold};
 
 /// A session only its messages matched: its title's line, and under it the line of context, each
 /// 16 tall and 2 apart, with 7 above and below.
@@ -20,12 +27,18 @@ pub(super) const SNIPPET_GAP: f32 = 2.0;
 pub(super) const LINE_H: f32 = 16.0;
 /// Precomputed query folding and session index for [`snippet`], constructed once per dialog or
 /// section pass (`None` when full-text is empty or the query is blank).
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct SnippetQuery<'a> {
     fold: opencode_search::SearchFold,
     folded: String,
     by_session: HashMap<&'a str, usize>,
 }
 
+/// Zero-sized placeholder on `wasm32`, where local full-text rows are always empty.
+#[cfg(target_arch = "wasm32")]
+pub(super) struct SnippetQuery<'a>(PhantomData<&'a ()>);
+
+#[cfg(not(target_arch = "wasm32"))]
 impl<'a> SnippetQuery<'a> {
     pub(super) fn new(q: &str, fulltext: &'a [FullTextRow]) -> Option<Self> {
         let trimmed = q.trim();
@@ -55,6 +68,13 @@ impl<'a> SnippetQuery<'a> {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+impl<'a> SnippetQuery<'a> {
+    pub(super) fn new(_q: &str, _fulltext: &'a [FullTextRow]) -> Option<Self> {
+        None
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Preview<'a> {
     pub kind: FullTextKind,
@@ -66,11 +86,19 @@ pub(super) fn snippet<'a>(e: &'a Entry, sq: Option<&SnippetQuery<'_>>, fulltext:
     if let Some(hit) = &e.context {
         return Some(Preview { kind: hit.kind, snippet: &hit.snippet, more: hit.more });
     }
-    let sq = sq?;
-    let Action::Session(id) = &e.action else { return None };
-    let &idx = sq.by_session.get(id.as_str())?;
-    let found = fulltext.get(idx).filter(|r| r.session == *id)?;
-    (!sq.title_contains(&e.title)).then_some(Preview { kind: found.kind, snippet: &found.snippet, more: found.more })
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (sq, fulltext);
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let sq = sq?;
+        let Action::Session(id) = &e.action else { return None };
+        let &idx = sq.by_session.get(id.as_str())?;
+        let found = fulltext.get(idx).filter(|r| r.session == *id)?;
+        (!sq.title_contains(&e.title)).then_some(Preview { kind: found.kind, snippet: &found.snippet, more: found.more })
+    }
 }
 
 /// A full text row's line of context: what matched in the accent, an
@@ -84,7 +112,10 @@ pub fn snippet_line(p: &Pal, r: &FullTextRow) -> El {
 /// Home search) can draw snippets without converting row wrappers.
 pub fn snippet_line_parts(p: &Pal, kind: FullTextKind, snippet: &Snippet, more: usize) -> El {
     let (body, spans) = context_text(snippet);
-    let spans: Vec<Span> = spans.into_iter().map(|(start, end)| Span::new(start, end).color(p.accent)).collect();
+    let spans: Vec<ColorSpan> = spans
+        .into_iter()
+        .filter_map(|(start, end)| Some(ColorSpan::new(u32::try_from(start).ok()?, u32::try_from(end).ok()?, p.accent)))
+        .collect();
     let mut line = row().key("snippet").w_full().min_w(0.0).h(LINE_H).gap(6.0).center_y();
     let label = match kind {
         FullTextKind::Draft => Some(t!("rune.search.draft")),
@@ -97,9 +128,11 @@ pub fn snippet_line_parts(p: &Pal, kind: FullTextKind, snippet: &Snippet, more: 
     if let Some(label) = label {
         line = line.child(text(label).key("kind").font(UI_SMALL).color(p.faint));
     }
-    line = line.child(text(body).key("context").font(UI_SMALL).color(p.muted).spans(spans).truncate_fade().grow(1.0).shrink().min_w(0.0).dir(Direction::Auto));
+    let context = text(body).key("context").font(UI_SMALL).color(p.muted);
+    let context = if spans.is_empty() { context } else { context.color_spans_shared(Rc::from(spans)) };
+    line = line.child(context.truncate_fade().grow(1.0).shrink().min_w(0.0).dir(Direction::Auto));
     if more > 0 {
-        line = line.child(text(format!("+{more}")).key("more").ml(2.0).font(META).color(p.muted));
+        line = line.child(rune::el::text_fmt(format_args!("+{more}")).key("more").ml(2.0).font(META).color(p.muted));
     }
     line
 }

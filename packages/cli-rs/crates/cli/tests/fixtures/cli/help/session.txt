@@ -15,6 +15,7 @@
   [32m--server[0m [2mstring[0m                                                     Connect to a server URL instead of the background service
 
 [1mSUBCOMMANDS[0m
+  [36mopen[0m      Open an existing session in OpenCode Desktop
   [36mlist[0m      List top-level sessions in the current project, newest first
   [36mdelete[0m    Delete a session and its child sessions
   [36mexport[0m    Export session data as JSON

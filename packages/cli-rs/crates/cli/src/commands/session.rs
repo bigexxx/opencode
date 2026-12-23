@@ -23,6 +23,11 @@ use crate::prompt::{self, Choice, Output};
 pub fn run(context: &Context, args: &SessionArgs) -> error::Result<()> {
     match &args.command {
         None => crate::help::print(&["session"]),
+        // Keep session ID validation and platform URL handlers in the companion CLI.
+        Some(SessionCommand::Open) => {
+            crate::telemetry::flush();
+            Err(opencode_service::delegate::forward().into())
+        }
         Some(SessionCommand::List(args)) => caught(list(context, args)),
         Some(SessionCommand::Delete(args)) => caught(delete(context, args)),
         Some(SessionCommand::Export(args)) => caught(export(context, args)),

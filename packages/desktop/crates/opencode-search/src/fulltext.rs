@@ -5,7 +5,6 @@
 
 use std::ops::Range;
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::SearchFold;
 
 /// What a row matched in: weighs it (`better-search.md` 4.4, tier 2).
@@ -106,7 +105,6 @@ impl PreparedQuery {
 /// First byte offset `at` in `from..max_start_excl` where `hay[at..]` starts with `pat`,
 /// ignoring ASCII case. Caller ensures `hay` is ASCII and `pat` was produced by `SearchFold::fold`
 /// (so it contains no uppercase ASCII bytes).
-#[cfg(not(target_arch = "wasm32"))]
 fn find_ascii_ci(hay: &[u8], pat: &[u8], mut from: usize, max_start_excl: usize) -> Option<usize> {
     if !pat.is_ascii() || pat.len() > hay.len() {
         return None;
@@ -203,7 +201,7 @@ pub struct Snippet {
 
 /// About `width` characters of `body` around the query's first match: a third before it, the
 /// rest after. `None` when no word of the query is in it.
-#[cfg(not(target_arch = "wasm32"))]
+/// Web also highlights excerpts returned by the server, without a local search index.
 pub fn snippet(body: &str, query: &str, width: usize) -> Option<Snippet> {
     let trimmed = query.trim();
     if body.is_empty() || trimmed.is_empty() {
@@ -218,7 +216,6 @@ pub fn snippet(body: &str, query: &str, width: usize) -> Option<Snippet> {
     Some(finish_snippet(body, start, end, marks))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn snippet_ascii(
     bytes: &[u8],
     query: &str,
@@ -256,7 +253,6 @@ fn snippet_ascii(
     Some((start, end, marks))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn snippet_unicode(
     body: &str,
     query: &str,
@@ -313,7 +309,6 @@ fn snippet_unicode(
     Some((start, end, marks))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn finish_snippet(body: &str, start: usize, end: usize, mut marks: Vec<Range<usize>>) -> Snippet {
     // Equal `(start, end)` keys are identical ranges, so the unstable sort is exact.
     marks.sort_unstable_by_key(|r| (r.start, r.end));

@@ -301,7 +301,7 @@ fn lock<T: ?Sized>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 mod tests {
     use std::sync::mpsc::{Receiver, channel};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::{Shutdown, format_duration, report};
 
@@ -356,26 +356,28 @@ mod tests {
 
     #[test]
     fn a_stuck_step_is_reported_at_the_deadline() {
-        let probe = probe(Duration::from_millis(100));
+        let deadline = Duration::from_millis(100);
+        let probe = probe(deadline);
         let (release, wait) = channel::<()>();
+        probe.shutdown.register("standalone server".into(), Box::new(|| {}));
         probe.shutdown.register(
-            "standalone server".into(),
+            "stuck flush".into(),
             Box::new(move || {
                 let _ = wait.recv();
             }),
         );
-        probe.shutdown.register(
-            "stuck flush".into(),
-            Box::new(move || {
-                std::thread::sleep(Duration::from_secs(60));
-            }),
-        );
+        let started = Instant::now();
         probe.shutdown.signal("SIGINT");
         assert_eq!(probe.exits.recv_timeout(Duration::from_secs(5)), Ok(1));
+        let elapsed = started.elapsed();
+        assert!(elapsed >= deadline);
         let report = text(&probe);
         let lines: Vec<&str> = report.lines().collect();
         assert_eq!(lines[0], "shutdown did not finish within 100ms; exiting. Still pending:");
-        assert!(lines[1].starts_with("  0.1s  stuck flush"), "{report}");
+        // The deadline thread may wake late. The report shows actual time, rounded to tenths.
+        let seconds = lines[1].strip_prefix("  ").unwrap().strip_suffix("s  stuck flush").unwrap();
+        let seconds = seconds.parse::<f64>().unwrap();
+        assert!(seconds >= 0.1 && seconds <= elapsed.as_secs_f64() + 0.05, "{report}");
         assert_eq!(lines[2], "  0.0s  standalone server");
         assert_eq!(lines.len(), 3);
         drop(release);
@@ -386,14 +388,17 @@ mod tests {
     #[test]
     fn a_second_signal_reports_and_exits_at_once() {
         let probe = probe(Duration::from_secs(10));
+        let (started, ready) = channel();
+        let (release, wait) = channel::<()>();
         probe.shutdown.register(
             "stuck".into(),
-            Box::new(|| {
-                std::thread::sleep(Duration::from_secs(60));
+            Box::new(move || {
+                started.send(()).unwrap();
+                let _ = wait.recv();
             }),
         );
         probe.shutdown.signal("SIGTERM");
-        std::thread::sleep(Duration::from_millis(50));
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
         probe.shutdown.signal("SIGINT");
         assert_eq!(probe.exits.recv_timeout(Duration::from_secs(5)), Ok(1));
         let report = text(&probe);
@@ -403,6 +408,7 @@ mod tests {
                     .starts_with("received SIGINT again during shutdown; exiting. Still pending:\n  0.1s  stuck\n"),
             "{report}"
         );
+        drop(release);
     }
 
     #[test]

@@ -236,14 +236,18 @@ pub(super) fn header_with_context(
     info: Option<&SessionInfo>,
     t: Option<&Transcript>,
     toggle_in_strip: bool,
-    precomputed_ctx: Option<plugins::ContextSnapshot>,
+    precomputed_ctx: Option<(&str, plugins::ContextSnapshot)>,
 ) -> El {
     let c = super::chrome::chrome();
     // Stays `region_with` inside `session-header-overlay`'s pinned sibling `RetainedRegion`
     // (`SESSION_OVERLAY_REGIONS`) so it never nests retained regions or propagates `has_retained`
     // onto `session-content-{target}`, while active-family `session.usage.updated` ticks splice
     // only this header and rebuild `session-header-ctx-{target}`.
-    let ctx_snap = precomputed_ctx.or_else(|| info.map(|i| plugins::context_snapshot(s, &i.id, t)));
+    // Keep the routed header's region identity while its SessionInfo is still loading.
+    let (target, ctx_snap) = match precomputed_ctx {
+        Some((target, snap)) => (target, Some(snap)),
+        None => (info.map_or("none", |i| i.id.as_str()), info.map(|i| plugins::context_snapshot(s, &i.id, t))),
+    };
     let launch = info.is_some_and(|i| launching(s, i));
     let info_hash = info.map(|i| header_info_hash(s, i));
     // Keep `ctx_snap.stamp` on the outer region so usage-only ticks still wake the inner
@@ -267,7 +271,6 @@ pub(super) fn header_with_context(
             crate::plugin_host::ui::tooltip::slot_version_any(s, &["slot:session.header:"]),
         ),
     );
-    let target = info.map_or("none", |i| i.id.as_str());
     with_prefixed_key("session-header-", target, |region_key| {
         rune::region_with(region_key, inputs, || {
             let context = HeaderContext { toggle_in_strip, launch, plugins: ctx_snap, info_hash };

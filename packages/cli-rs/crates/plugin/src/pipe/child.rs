@@ -1330,10 +1330,9 @@ mod tests {
     #[test]
     fn a_machine_that_held_the_watch_back_is_not_the_hosts_silence() {
         // It says hello and answers nothing: the message it never acknowledges stays owed.
-        let (child, _dir) = fake(
-            &hello(),
-            Limits { ack: Duration::from_secs(1), poll: Duration::from_millis(20), ..Limits::default() },
-        );
+        // Use the real poll interval. macOS can coalesce a background thread's 20 ms timers
+        // by over 100 ms each, which the watch correctly discounts as additional stalls.
+        let (child, _dir) = fake(&hello(), Limits { ack: Duration::from_secs(1), ..Limits::default() });
         assert!(!take_until(&child, |events| !events.is_empty()).is_empty(), "no hello");
         // The machine stalls the watch thread (and the JS host with it) for twice the limit, and the host is silent
         // meanwhile. It is not the host's silence: the event must not be named hung when the stall ends.

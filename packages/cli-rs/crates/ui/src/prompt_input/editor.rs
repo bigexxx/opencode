@@ -278,7 +278,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = opencode_util::temp::tempdir().unwrap();
         let script = dir.path().join("editor");
-        std::fs::write(&script, "#!/bin/sh\nmode=$(stat -c %a \"$1\")\necho \"$mode $(cat \"$1\")\" > \"$1\"\n")
+        let stat = if cfg!(target_os = "macos") { "stat -f %Lp" } else { "stat -c %a" };
+        std::fs::write(&script, format!("#!/bin/sh\nmode=$({stat} \"$1\")\necho \"$mode $(cat \"$1\")\" > \"$1\"\n"))
             .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
         let edited = edit(script.to_str().unwrap(), "secret", dir.path()).unwrap();
