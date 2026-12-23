@@ -50,10 +50,12 @@ This is an independently maintained fork of [OpenCode](https://github.com/anomal
 #### Sessions and Desktop
 
 - **Search across conversations.** Desktop uses the server to rank matching titles and messages, including subagent conversations. To search one project, open its menu on Home and choose **View session history…**. Select a snippet to jump to the matching message. Enable `experimental.sqlite_fts` on the server to index message text.
-- **Preview a rewind.** Desktop lists affected files and line counts before you go back to an earlier message. Choose whether to rewind just the conversation or restore the files too.
-- **Read the timeline.** Local timestamps stay visible on prompts and replies. Tool cards describe the action and its status, with technical details you can expand. The image viewer switches between fit and actual size.
+- **Preview a rewind.** Choose messages only or messages and files. Desktop shows a collapsible line-by-line diff for the selected option before you confirm. If an earlier file rewind is still pending, the preview shows which files undoing it would change. You can retry a failed preview.
+- **Read the timeline.** Each delivered prompt and reply shows local time, including consecutive prompts and image-only messages. Hover for the date and seconds. Tool cards describe the action and its status, with technical details you can expand.
+- **View files and images.** File previews show a selectable, wrapping workspace-relative path. Image thumbnails fit the whole picture. Open an image at actual size or fit it to the window. For path-only attachments, Desktop reads the current file through the connected server.
+- **Navigate Home.** Back and Forward include Home. Closing the last tab returns you to Home.
 - **Inspect context.** The Context panel estimates input tokens for the last model request and breaks them down by source, including instructions, skills, messages, tool definitions and results, and media.
-- **Track subscription limits.** The session header and usage dialog show remaining weekly allowances for ChatGPT, Claude Code and Fable when available. To share Claude usage with authenticated clients, enable `experimental.claude_subscription_usage` in the server's global config.
+- **Track subscription limits.** The session header and usage dialog show remaining weekly allowances for ChatGPT, Claude Code and Fable when available. Desktop refreshes them every five minutes and when you open the dialog. To share Claude usage with authenticated clients, enable `experimental.claude_subscription_usage` in the server's global config.
 
 #### Server and integrations
 

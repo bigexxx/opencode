@@ -62,7 +62,7 @@ impl BridgeState {
 #[derive(Clone, Copy)]
 struct AttachmentChipsHooks {
     chips: fn(&dyn Any, &Pal) -> Option<El>,
-    timeline_view: fn(&dyn Any, &Pal, &str) -> Option<El>,
+    timeline_view: fn(&dyn Any, &Pal, &str, &str) -> Option<El>,
 }
 
 thread_local! {
@@ -156,8 +156,8 @@ fn chips_hook<S: ComposerHost>(host: &dyn Any, p: &Pal) -> Option<El> {
     super::chips_impl(host.downcast_ref::<S>()?, p)
 }
 
-fn timeline_view_hook<S: TimelineHost>(host: &dyn Any, p: &Pal, id: &str) -> Option<El> {
-    crate::timeline::attachments::view_impl(host.downcast_ref::<S>()?, p, id)
+fn timeline_view_hook<S: TimelineHost>(host: &dyn Any, p: &Pal, session: &str, id: &str) -> Option<El> {
+    crate::timeline::attachments::view_impl(host.downcast_ref::<S>()?, p, session, id)
 }
 
 /// Installs the split-chunk composer and timeline attachment hooks once
@@ -226,8 +226,8 @@ pub(super) fn chips<S: ComposerHost>(s: &S, p: &Pal) -> Option<El> {
     Some(chips_unloaded::<S>(p, quotes, has_files))
 }
 
-pub(crate) fn timeline_view<S: TimelineHost>(s: &S, p: &Pal, id: &str) -> Option<El> {
-    if let Some(h) = HOOKS.get() { return (h.timeline_view)(s, p, id); }
+pub(crate) fn timeline_view<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str) -> Option<El> {
+    if let Some(h) = HOOKS.get() { return (h.timeline_view)(s, p, session, id); }
     if !crate::timeline::attachments::any(id) { return None; }
     defer_load();
     let bar = placeholder_bar::<S>(p, STATE.get().visible());

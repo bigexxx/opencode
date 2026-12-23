@@ -55,12 +55,12 @@ fn user_images_has_words(s: &dyn ops::RowBuildOps, t: &Transcript, id: &str) -> 
 }
 
 fn build_user_images(s: &dyn ops::RowBuildOps, p: &Pal, t: &Transcript, proj: &Projection, id: &str, pt: f32) -> El {
-    let images = s.attachments_view(p, id).map_or_else(col, |a| col().w_full().child(a)).pt(pt);
-    if let Some(status) = s.user_status(p, id)
-        && parts::pending_tail(proj) != Some(id)
-        && model::user_comments(id).is_empty()
-        && !user_images_has_words(s, t, id)
-    {
+    let images = s.attachments_view(p, &t.session, id).map_or_else(col, |a| col().w_full().child(a)).pt(pt);
+    if parts::pending_tail(proj) == Some(id) || !model::user_comments(id).is_empty() || user_images_has_words(s, t, id) {
+        return images;
+    }
+    let sent = t.hot_index_of(id).and_then(|_| parts::prompt_time(p, id, s.now_minute_ms()));
+    if let Some(status) = parts::prompt_status(s.user_status(p, id), sent) {
         images.child(rune::row().key("actions").w_full().h(20.0).mt(8.0).justify_end().child(status))
     } else {
         images
@@ -239,11 +239,12 @@ impl RowSpec {
                             pt.to_bits(),
                             (
                                 s.user_status_version(id),
+                                s.footer_stamp(t, id),
                                 parts::pending_tail(proj) == Some(id.as_str()),
                                 user_images_has_words(s, t, id),
                             ),
                             model::prompt_extras_generation(),
-                            (store.media.version(), store.viewing.as_ref().map(|v| v.id.as_str()), s.knobs().get(&crate::knobs::IMAGE_FLIGHT).to_bits()),
+                            (store.media.version(), store.markdown.version(), store.viewing.as_ref().map(|v| v.id.as_str()), s.knobs().get(&crate::knobs::IMAGE_FLIGHT).to_bits()),
                             fades.launched_epoch(id),
                         );
                         return self.memo_row(p, shell, stamp_cache::TAG_USER_IMAGES, ver, || {
@@ -502,7 +503,8 @@ mod ops {
         fn turn_error(&self, p: &Pal, a: &Assistant) -> El;
         fn step_error(&self, p: &Pal, err: Option<&StepError>, fallback: &str, ms: i64) -> El;
         fn pending_footer_row(&self, p: &Pal, id: Option<&str>) -> El;
-        fn attachments_view(&self, p: &Pal, id: &str) -> Option<El>;
+        fn now_minute_ms(&self) -> i64;
+        fn attachments_view(&self, p: &Pal, session: &str, id: &str) -> Option<El>;
         fn inbox_for(&self, session: &str) -> Option<&Inbox>;
         fn user_status(&self, p: &Pal, id: &str) -> Option<El>;
         fn tool_images(&self, p: &Pal, messages: &[Message], tools: &[String]) -> El;
@@ -577,7 +579,8 @@ mod ops {
         fn turn_error(&self, p: &Pal, a: &Assistant) -> El { crate::turn_errors::error(self, p, a) }
         fn step_error(&self, p: &Pal, err: Option<&StepError>, fallback: &str, ms: i64) -> El { crate::turn_errors::step_error(self, p, err, fallback, ms) }
         fn pending_footer_row(&self, p: &Pal, id: Option<&str>) -> El { parts::pending_footer_row(self, p, id) }
-        fn attachments_view(&self, p: &Pal, id: &str) -> Option<El> { attachments::view(self, p, id) }
+        fn now_minute_ms(&self) -> i64 { <S as TimelineHost>::now_minute_ms(self) }
+        fn attachments_view(&self, p: &Pal, session: &str, id: &str) -> Option<El> { attachments::view(self, p, session, id) }
         fn inbox_for(&self, session: &str) -> Option<&Inbox> { <S as TimelineHost>::inbox_for(self, session) }
         fn user_status(&self, p: &Pal, id: &str) -> Option<El> { <S as TimelineHost>::user_status(self, p, id) }
         fn tool_images(&self, p: &Pal, messages: &[Message], tools: &[String]) -> El { attachments::tool_images(self, p, messages, tools) }

@@ -2560,6 +2560,8 @@
   "ui.message.revertFiles": "Messages and files",
   "ui.message.revertUnavailable": "Could not preview file changes.",
   "ui.message.revertEmpty": "No files would change.",
+  "ui.message.revertPreviousFiles": "This will undo the previous file rewind. The following files will change:",
+  "usage.weeklyUnavailable": "Unavailable",
   "ui.message.showLess": "Show less",
   "ui.message.thought": "Thought",
   "ui.message.time.daysAgo": "{{count}}d ago",

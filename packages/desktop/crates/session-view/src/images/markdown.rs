@@ -4,6 +4,7 @@
 //! a web image and an external link's favicon (`markdown.tsx`'s `markExternalLinkFavicons`)
 //! from the web. Each is fetched once on a worker thread and decoded by Rune's image cache.
 
+pub(crate) mod attachment;
 mod evict;
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))] pub(super) mod split_bridge;
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))] pub use split_bridge::MdImagesLoadState;

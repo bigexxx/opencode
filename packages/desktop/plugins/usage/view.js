@@ -153,12 +153,18 @@ function track(fill, isReached) {
     ]);
 }
 
+function weeklyStatus(I18n, row) {
+    if (row.left === undefined) return I18n.T("common.loading");
+    if (row.left === null) return I18n.T("usage.weeklyUnavailable");
+    return I18n.T("usage.budget.left", { amount: `${row.left}%` });
+}
+
 view.weeklyHeader = function (I18n, rows, compact, onPress) {
     const title = I18n.T("usage.go.weekly");
     return ui.row({ role: "group", label: title, align: "center" }, rows.map(r => {
         const name = r.short === "OpenAI" ? "GPT" : r.short;
-        const amount = `${r.left}%`;
-        const label = `${r.name} · ${title} · ${I18n.T("usage.budget.left", { amount })}`;
+        const amount = r.left == null ? "—" : `${r.left}%`;
+        const label = `${r.name} · ${title} · ${weeklyStatus(I18n, r)}`;
         return ui.col({
             key: `weekly-${r.short}`,
             role: "button",
@@ -177,7 +183,7 @@ view.weeklyHeader = function (I18n, rows, compact, onPress) {
                 size: 11, lineHeight: 16, tabular: true, noWrap: true, dir: "ltr", color: "text-muted",
             }),
             ui.row({ key: "track", h: 2, w: "full", radius: 1, clip: 1, fill: "surface-4" }, [
-                ui.box({ key: "remaining", h: 2, w: amount, fill: "text-muted" }),
+                r.left == null ? null : ui.box({ key: "remaining", h: 2, w: amount, fill: "text-muted" }),
             ]),
         ]);
     }));
@@ -514,11 +520,11 @@ view.render = function (I18n, load, model, credits, nowMs, callbacks) {
             ...(callbacks.weekly || []).map(r => ui.col({ ...ITEM, gap: 6 }, [
                 ui.row({ w: "full", align: "center", gap: 8 }, [
                     line(dir, r.name, LINE_MED, "text-chrome", { grow: 1 }),
-                    line(dir, I18n.T("usage.budget.left", { amount: `${r.left}%` }), LINE_MED,
-                         r.left <= 0 ? "status-danger-strong" : "text-chrome", { tabular: true }),
+                    line(dir, weeklyStatus(I18n, r), LINE_MED,
+                         r.left === 0 ? "status-danger-strong" : "text-chrome", { tabular: true }),
                 ]),
-                track(r.left / 100, r.left <= 0),
-                line(dir, I18n.T("usage.footer.resets", { time: formatTime(I18n, r.reset) }), LINE, "text-muted"),
+                r.left == null ? null : track(r.left / 100, r.left <= 0),
+                r.reset == null ? null : line(dir, I18n.T("usage.footer.resets", { time: formatTime(I18n, r.reset) }), LINE, "text-muted"),
             ])),
             body,
         ]),

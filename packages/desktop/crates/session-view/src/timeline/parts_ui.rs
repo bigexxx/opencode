@@ -187,10 +187,9 @@ pub(super) fn wrap_bubble_row(
 
 /// Share the hover target across the run and the space from the last bubble to the buttons.
 pub(super) fn prompt_footer(
-    p: &Pal,
     copy: Option<El>,
     actions: Option<El>,
-    sent: Option<String>,
+    sent: Option<El>,
     hover: String,
     open: bool,
     compact: bool,
@@ -199,14 +198,7 @@ pub(super) fn prompt_footer(
     if copy.is_none() && actions.is_none() && sent.is_none() {
         return None;
     }
-    let time = sent.map(|label| {
-        text(label)
-            .key("sent")
-            .font(super::META)
-            .color(p.faint)
-            .a11y_hidden()
-            .ml(4.0)
-    });
+    let time = sent.map(|label| label.ml(4.0));
     let items = row()
         .key("prompt-footer-items")
         .h(crate::working::COPY)
@@ -325,9 +317,20 @@ pub(super) fn cache_bytes() -> usize {
 /// "Nov 7, 2025, 6:03 AM". `now` is the app's clock (ms). Cached per `(sent minute, now minute,
 /// locale)` so a timeline build skips `rune::LocalTime::at` for prompts it already labelled.
 pub(super) fn sent_label(id: &str, now: i64) -> Option<String> {
-    let ms = opencode_kit::mention::user_created(id)
-        .or_else(|| model::user_created(id).filter(|&at| at > 0))?;
-    Some(time_label(ms, now))
+    sent_at(id).map(|ms| time_label(ms, now))
+}
+
+pub(super) fn sent_at(id: &str) -> Option<i64> {
+    model::user_created(id).filter(|&at| at > 0).or_else(|| opencode_kit::mention::user_created(id))
+}
+
+pub(super) fn message_time(p: &Pal, ms: i64, now: i64) -> El {
+    use opencode_i18n::date::{self, Style};
+    let at = crate::turn_errors::moment(rune::LocalTime::at(ms));
+    let day = date::format(Style::MonthDayYear, at);
+    let seconds = ms.div_euclid(1000).rem_euclid(60);
+    text(time_label(ms, now)).key("sent").font(super::META.features("\"tnum\"")).color(p.faint)
+        .help(format!("{day} · {:02}:{:02}:{seconds:02}", at.hour, at.minute))
 }
 
 pub(super) fn time_label(ms: i64, now: i64) -> String {

@@ -275,26 +275,11 @@ fn open_artifact_menu(
     );
 }
 
-/// Desktop's `ArtifactToolbar`: 44 tall on `layer-01`, 20 in and 12 from the end, with no rule
-/// under it. The file's name (13 / 16 at 530); then, 12 apart, a picture's size line and the
-/// actions 8 apart: for a previewable file (`text`) its source / preview toggle, Full width
-/// while rendered Markdown or HTML shows (`width`, the same for every file), and Copy
-/// content, then the `...` menu (Download, the toggle, Reveal in the file manager, Copy path and
-/// Open in).
-/// Folder prefix of `path` relative to `root` (without trailing separator), matching
-/// `packages/gui-plugins/src/file/artifact-toolbar.tsx:31-36` (`opencode#67800`).
-fn artifact_directory<'a>(root: &str, path: &'a str) -> Option<&'a str> {
-    let trimmed_root = root.trim_end_matches(['/', '\\']);
-    let relative = if !trimmed_root.is_empty() {
-        path.strip_prefix(trimmed_root)
-            .and_then(|rest| rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')))
-            .unwrap_or(path)
-    } else {
-        path
-    };
-    let idx = relative.rfind(['/', '\\'])?;
-    let dir = &relative[..idx];
-    (!dir.is_empty()).then_some(dir)
+fn artifact_path<'a>(root: &str, path: &'a str) -> &'a str {
+    if root.is_empty() { return path; }
+    path.strip_prefix(root.trim_end_matches(['/', '\\']))
+        .and_then(|rest| rest.strip_prefix(['/', '\\']))
+        .unwrap_or(path)
 }
 
 struct ArtifactToolbarSpec<'a> {
@@ -319,7 +304,7 @@ struct ArtifactToolbarHooks<'a> {
 fn artifact_toolbar_inner(p: &Pal, spec: ArtifactToolbarSpec<'_>, hooks: &ArtifactToolbarHooks<'_>) -> El {
     const NAME: TextStyle = UI_MED;
     let name = opencode_kit::path::basename(spec.path).to_owned();
-    let dir = artifact_directory(spec.root, spec.path).map(str::to_owned);
+    let path = artifact_path(spec.root, spec.path);
     let mode_label = if spec.rendered {
         opencode_i18n::t!("plugin.file.view.viewSource")
     } else {
@@ -359,7 +344,8 @@ fn artifact_toolbar_inner(p: &Pal, spec: ArtifactToolbarSpec<'_>, hooks: &Artifa
         .child(actions);
     row()
         .w_full()
-        .h(44.0)
+        .min_h(44.0)
+        .py(6.0)
         .pl(20.0)
         .pr(12.0)
         .gap(12.0)
@@ -369,25 +355,17 @@ fn artifact_toolbar_inner(p: &Pal, spec: ArtifactToolbarSpec<'_>, hooks: &Artifa
         .fill(if spec.source && !spec.previewable { p.code_bg } else { p.layer1 })
         .hover_group_focus()
         .child(
-            row()
+            text(path.to_owned())
                 .key("files-artifact-filename")
+                .font(NAME)
+                .color(p.text)
+                .dir(rune::Direction::Ltr)
+                .wrap_anywhere()
+                .selectable(true)
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
-                .center_y()
-                .help(spec.path.to_owned())
-                .children(dir.map(|d| {
-                    // Folder prefix truncates with faint ink while keeping its trailing slash
-                    // (`artifact-view.css:41-55`, `opencode#67800`).
-                    row()
-                        .key("files-artifact-dir")
-                        .shrink()
-                        .min_w(0.0)
-                        .center_y()
-                        .child(text(d).font(NAME).color(p.faint).shrink().min_w(0.0).truncate())
-                        .child(text("/").font(NAME).color(p.faint))
-                }))
-                .child(text(name).key("files-artifact-name").font(NAME).color(p.text).shrink().min_w(0.0).truncate()),
+                .help(spec.path.to_owned()),
         )
         .child(trailing)
 }

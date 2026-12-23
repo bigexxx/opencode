@@ -1,13 +1,14 @@
 //! A sent prompt's attachments, over its bubble, as Desktop's user message draws them
 //! (`session-ui/src/message/message-content.tsx:505-648`, `message-part.css:26-125`,
-//! `attachment-card.css`): first the files it named by path (`metadata.attachments`) as cards,
-//! then its own files: an image as a 132×88 thumbnail that opens the viewer, anything else as a
+//! `attachment-card.css`): first the files it named by path (`metadata.attachments`),
+//! then its own files: an image as a fitted thumbnail that opens the viewer, anything else as a
 //! card that shows the file. 8 apart, wrapping, flush right in the bubble's `min(82%, 64ch)`.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
+use std::sync::Arc;
 
 use opencode_kit::model::{self, Assistant, Attachment, Message, Part};
 use opencode_ui::virtual_key::{format_index_key, with_prefixed_key};
@@ -16,11 +17,13 @@ use rune::{El, FileDialogOptions, SurfaceFit, Tx, col, el, icon, row, text};
 use crate::TimelineHost;
 use crate::composer::attachments::{card_ink, card_slot, file_subtitle, path_subtitle};
 use crate::images::{Fetched, OUTLINE_PHOTO, Strip, opens};
+use crate::images::markdown::attachment::Picture;
 use crate::palette::Pal;
 use crate::style::{UI, bubble_max};
 
 /// All image states share one footprint (OpenCode 26f2522e60, `message-part.css`, `message-content.tsx`).
 const THUMB: (f32, f32) = (132.0, 88.0);
+const SINGLE: (f32, f32) = (240.0, 160.0);
 
 /// Whether prompt `id` has anything [`view`] draws.
 pub fn any(id: &str) -> bool {
@@ -33,7 +36,7 @@ mod ops {
     use opencode_kit::model::Attachment;
     use rune::El;
 
-    use super::{file_card, thumb};
+    use super::{Picture, file_card, thumb};
     use crate::TimelineHost;
     use crate::palette::Pal;
     use crate::working::Fades;
@@ -42,7 +45,9 @@ mod ops {
         fn reduced_motion(&self) -> bool;
         fn clock(&self) -> f64;
         fn fades(&self) -> &Fades;
-        fn thumb(&self, p: &Pal, message: &str, files: &Arc<[Attachment]>, i: usize) -> El;
+        fn picture(&self, session: &str, path: &str) -> Picture;
+        fn retry(&self, tile: El, session: &str, path: &str) -> El;
+        fn thumb(&self, p: &Pal, message: &str, files: &Arc<[Attachment]>, i: usize, single: bool) -> El;
         fn file_card(&self, card: El, i: usize, f: &Attachment) -> El;
     }
 
@@ -52,31 +57,43 @@ mod ops {
         fn reduced_motion(&self) -> bool { <S as TimelineHost>::reduced_motion(self) }
         fn clock(&self) -> f64 { <S as TimelineHost>::clock(self) }
         fn fades(&self) -> &Fades { &<S as TimelineHost>::working_state(self).fades }
-        fn thumb(&self, p: &Pal, message: &str, files: &Arc<[Attachment]>, i: usize) -> El { thumb(self, p, message, files, i) }
+        fn picture(&self, session: &str, path: &str) -> Picture {
+            self.media_store().attachment(self.session_directory(session), path)
+        }
+        fn retry(&self, tile: El, session: &str, path: &str) -> El {
+            let (session, path) = (session.to_owned(), path.to_owned());
+            tile.on_press(move |s: &mut S, tx: &mut rune::Tx| {
+                s.media_store().markdown.retry_attachment(s.session_directory(&session), &path);
+                tx.instant();
+            })
+        }
+        fn thumb(&self, p: &Pal, message: &str, files: &Arc<[Attachment]>, i: usize, single: bool) -> El {
+            thumb(self, p, message, files, i, single)
+        }
         fn file_card(&self, card: El, i: usize, f: &Attachment) -> El { file_card::<S>(card, i, f) }
     }
 }
 
 #[inline]
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-pub fn view<S: TimelineHost>(s: &S, p: &Pal, id: &str) -> Option<El> {
-    crate::composer::attachments::split_bridge::timeline_view(s, p, id)
+pub fn view<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str) -> Option<El> {
+    crate::composer::attachments::split_bridge::timeline_view(s, p, session, id)
 }
 
 #[inline]
 #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
-pub fn view<S: TimelineHost>(s: &S, p: &Pal, id: &str) -> Option<El> {
-    view_inner(s, p, id)
+pub fn view<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str) -> Option<El> {
+    view_inner(s, p, session, id)
 }
 
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 #[inline(never)]
-pub(crate) fn view_impl<S: TimelineHost>(s: &S, p: &Pal, id: &str) -> Option<El> {
-    view_inner(s, p, id)
+pub(crate) fn view_impl<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str) -> Option<El> {
+    view_inner(s, p, session, id)
 }
 
 #[inline(never)]
-fn view_inner(s: &dyn ops::AttachmentsOps, p: &Pal, id: &str) -> Option<El> {
+fn view_inner(s: &dyn ops::AttachmentsOps, p: &Pal, session: &str, id: &str) -> Option<El> {
     let files = model::user_files(id);
     let refs = opencode_kit::mention::user_path_attachments(id);
     if files.is_empty() && refs.is_empty() {
@@ -85,8 +102,10 @@ fn view_inner(s: &dyn ops::AttachmentsOps, p: &Pal, id: &str) -> Option<El> {
     let mut items = row().key("attachments").w_frac(0.82).max_w(bubble_max()).gap(8.0).flex_wrap().justify_end().items_start();
     // One tray count and one text-bearing card share an origin. A mixed
     // strip or a thumbnail has no such one-to-one handoff.
-    let single = refs.len() + files.len() == 1 && !files.iter().any(|f| f.is_image());
-    let delivery = if single && !s.reduced_motion() {
+    let single = refs.len() + files.len() == 1;
+    let pictures: Vec<_> = refs.iter().filter(|r| r.mime.starts_with("image/"))
+        .map(|r| (r, s.picture(session, &r.path))).collect();
+    let delivery = if single && pictures.is_empty() && !files.iter().any(|f| f.is_image()) && !s.reduced_motion() {
         s.fades().file_delivery(id, s.clock())
     } else { None };
     let delivered_card = |name: &str, mime: &str| {
@@ -103,17 +122,45 @@ fn view_inner(s: &dyn ops::AttachmentsOps, p: &Pal, id: &str) -> Option<El> {
         }
     };
     let mut key_buf = [0u8; 32];
-    // A file or folder named by path shows as its card, its path on hover; the server reads it.
+    // Only loaded pictures participate in arrow navigation. Keep immutable inline snapshots
+    // in the same strip, without resolving their original paths again.
+    let strip: Arc<[Attachment]> = if pictures.is_empty() && files.iter().all(Attachment::is_image) {
+        files.clone()
+    } else {
+        pictures.iter().filter_map(|(r, state)| match state {
+            Picture::Ready(bytes) => Some(Attachment { mime: r.mime.clone(), name: r.name.clone(), bytes: bytes.clone(), media: None }),
+            _ => None,
+        }).chain(files.iter().filter(|f| f.is_image()).cloned()).collect()
+    };
+    let mut pictures = pictures.into_iter();
+    let mut index = 0;
     for (i, r) in refs.iter().enumerate() {
         let key = format_index_key(b"ref-", i, &mut key_buf);
-        items = items.child(delivered_card(&r.name, &r.mime).key(&*key).help(r.path.clone()));
+        let card = if r.mime.starts_with("image/") {
+            let (w, h) = if single { SINGLE } else { THUMB };
+            match pictures.next().map(|(_, picture)| picture) {
+                Some(Picture::Ready(_)) => {
+                    let tile = s.thumb(p, id, &strip, index, single);
+                    index += 1;
+                    tile
+                }
+                Some(Picture::Loading) => el().key(&*key).size(w, h).radius(6.0).fill(p.layer2),
+                _ => s.retry(delivered_card(&r.name, &r.mime).key(&*key).role("button")
+                    .label(opencode_i18n::t!("common.retry")), session, &r.path),
+            }
+        } else {
+            delivered_card(&r.name, &r.mime).key(&*key)
+        };
+        items = items.child(card.help(r.path.clone()));
     }
     for (i, f) in files.iter().enumerate() {
         items = items.child(if f.is_image() {
-            s.thumb(p, id, &files, i)
+            let tile = s.thumb(p, id, &strip, index, single);
+            index += 1;
+            tile
         } else {
             let card = delivered_card(opencode_kit::path::basename(&f.name), &f.mime);
-            s.file_card(card, i, f)
+            s.file_card(card, strip.len() + i, f)
         });
     }
     if let Some(d) = delivery {
@@ -131,21 +178,21 @@ fn view_inner(s: &dyn ops::AttachmentsOps, p: &Pal, id: &str) -> Option<El> {
     Some(row().w_full().justify_end().child(items))
 }
 
-/// An image: its picture cropped to fill, with a 0.5 hairline over it, opening the viewer.
+/// A fitted image with a 0.5 hairline over it, opening the viewer.
 /// Still loading it holds the same space; failed, the photo glyph in it, and a press
 /// asks again (`attachment-media-machine.ts`, `message-file.ts`).
-fn thumb<S: TimelineHost>(s: &S, p: &Pal, message: &str, files: &std::sync::Arc<[Attachment]>, i: usize) -> El {
+fn thumb<S: TimelineHost>(s: &S, p: &Pal, message: &str, files: &Arc<[Attachment]>, i: usize, single: bool) -> El {
     let f = &files[i];
     let store = s.media_store();
     let mut key_buf = [0u8; 32];
     let key = format_index_key(b"file-", i, &mut key_buf);
-    let (w, h) = THUMB;
+    let (w, h) = if single { SINGLE } else { THUMB };
     let ring = el().key("ring").absolute(0.0, 0.0).size(w, h).radius(6.0).box_shadow(Pal::ring_in(p.border)).inert().a11y_hidden();
-    let tile = el().key(&*key).label(f.name.clone()).size(w, h).radius(6.0).fill(p.layer2);
-    let inner = match store.image_sized(f, 264.0) {
+    let tile = el().key(&*key).label(f.name.clone()).size(w, h).max_w_frac(1.0).radius(6.0).fill(p.layer2);
+    let inner = match store.image_sized(f, w * 2.0) {
         Some(img) if !img.is_ready() => tile.child(ring),
         Some(img) if img.error().is_none() => {
-            let thumb = tile.pixels_fit(img.pixels(), SurfaceFit::Fill).child(ring);
+            let thumb = tile.pixels_fit(img.pixels(), SurfaceFit::Fit).child(ring);
             let held = with_prefixed_key(&key, "-held", |k| el().key(k)).size(w, h);
             opens(s, thumb, held, Strip::new(format!("user-attachments:{message}"), files.clone(), i), img, Some(message))
         }
@@ -165,7 +212,7 @@ fn thumb<S: TimelineHost>(s: &S, p: &Pal, message: &str, files: &std::sync::Arc<
     };
     let mut flight_buf = [0u8; 32];
     let flight_key = format_index_key(b"thumb-flight-", i, &mut flight_buf);
-    let shell = el().key(&*flight_key).size(w, h).radius(6.0);
+    let shell = el().key(&*flight_key).size(w, h).max_w_frac(1.0).radius(6.0);
     let shell = match s.working_state().fades.launched_epoch(message) {
         Some(epoch) => shell
             .matched(format!("composer-att-{epoch}-{}", crate::images::identity(f)))

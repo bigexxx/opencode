@@ -42,11 +42,11 @@ pub const MAX_WHOLE_ROWS: usize = 256;
 pub fn default_file_header(p: &Pal, path: &str, status: FileStatus, adds: usize, dels: usize) -> El {
     let (letter, color) = match status { FileStatus::Added => ("A", p.diff.add_text), FileStatus::Deleted => ("D", p.diff.del_text), _ => ("M", p.info) };
     let (dir, name) = opencode_kit::path::split(path);
-    let title = row().key("title").grow(1.0).shrink().min_w(0.0).gap(6.0).center_y()
+    let title = row().key("title").grow(1.0).shrink().min_w(0.0).gap(6.0).center_y().help(path.to_owned())
         .child(el().key("status").size(16.0, 16.0).center().child(text(letter).font(STATUS_TY).color(color)))
         .child(icon(rune_theme_opencode::file_icons::file(path), 16.0).key("file-icon"))
-        .child(text(name).key("name").font(NAME_TY).color(p.text))
-        .children((!dir.is_empty()).then(|| text(dir).key("dir").font(PATH_TY).color(p.muted).shrink().min_w(0.0).truncate_fade()));
+        .child(text(name).key("name").font(NAME_TY).color(p.text).dir(rune::Direction::Ltr).shrink().min_w(0.0).truncate_head())
+        .children((!dir.is_empty()).then(|| text(dir).key("dir").font(PATH_TY).color(p.muted).dir(rune::Direction::Ltr).shrink().min_w(0.0).truncate_fade()));
     let counts = row().key("counts").gap(8.0).center_y()
         .children((adds + dels > 0).then(|| rune::el::text_fmt(format_args!("+{adds}")).dir(rune::Direction::Ltr).key("adds").font(COUNT_TY).color(p.success)))
         .children((adds + dels > 0).then(|| rune::el::text_fmt(format_args!("-{dels}")).dir(rune::Direction::Ltr).key("dels").font(COUNT_TY).color(p.danger)));

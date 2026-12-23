@@ -31,9 +31,9 @@ pub(super) fn footer<S: TimelineHost>(
         let chip = sources.filter(|_| shown || leaving).map(|c| crate::sources_chip::chip(s, p, c));
         let turn = s.assistive().then(|| super::super::turn_of::message_turn(t, i));
         let button = copy_button(s, p, &t.session, t.messages[i].id(), shown, turn);
-        let (time, meta) = if shown || leaving { reply_meta(s, t, i) } else { Default::default() };
+        let (time, meta) = if shown || leaving { reply_meta(s, p, t, i) } else { Default::default() };
         let margin = if chip.is_some() { 4.0 } else if label || time.is_some() { 0.0 } else { COPY_AT.0 };
-        items = items.children(time.map(|label| text(label).key("sent").font(META).color(p.faint)));
+        items = items.children(time);
         let mut content = row().key("actions").h(COPY).gap(4.0).center_y().shrink().min_w(0.0).child(button.ml(margin));
         if !meta.is_empty() { content = content.child(meta_row(p, meta)); }
         items = items.children(chip).child(if keep_copy { content } else { crate::style::hover_reveal(content) });

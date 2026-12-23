@@ -266,9 +266,11 @@ fn path_store() -> &'static RwLock<HashMap<String, Arc<[PathAttachment]>>> {
     PATH_STORE.get_or_init(Default::default)
 }
 
+pub fn has_path_attachments() -> bool { PATH_COUNT.load(Ordering::Acquire) != 0 }
+
 /// Path-referenced attachments (`metadata.attachments`) on user message `id`.
 pub fn user_path_attachments(id: &str) -> Arc<[PathAttachment]> {
-    if PATH_COUNT.load(Ordering::Acquire) == 0 {
+    if !has_path_attachments() {
         return empty_paths();
     }
     path_store().read().unwrap_or_else(PoisonError::into_inner).get(id).cloned().unwrap_or_else(empty_paths)

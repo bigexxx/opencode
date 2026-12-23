@@ -590,26 +590,35 @@ fn scan_tool_part(tool: &opencode_kit::model::ToolPart, e: &mut SessionScanEntry
 /// Per-session fingerprint of inline/ref user-message attachments stored outside `Transcript`.
 /// Invalidates `session-content-*` when a server page fills in `> INLINE_MAX` bytes omitted from a
 /// preview while keeping unrelated tabs unchanged (`opencode#72415`).
-fn user_files_stamp(messages: &[opencode_kit::model::Message]) -> (bool, u64) {
+fn user_files_stamp(messages: &[opencode_kit::model::Message]) -> (u8, u64) {
     use opencode_kit::model::{Message, has_user_files, user_files};
-    if !has_user_files() {
-        return (false, 0);
+    let paths = opencode_kit::mention::has_path_attachments();
+    if !has_user_files() && !paths {
+        return (0, 0);
     }
-    let mut any = false;
+    let mut flags = 0;
     let mut h = FxHasher::default();
     for m in messages {
         let Message::User { id, .. } = m else { continue };
+        if paths {
+            for file in opencode_kit::mention::user_path_attachments(id).iter() {
+                flags |= MEDIA_FILES;
+                // Path thumbnails resolve asynchronously through the Markdown file reader.
+                if file.mime.starts_with("image/") { flags |= MEDIA_MD; }
+                (id, &file.path, &file.mime, &file.name).hash(&mut h);
+            }
+        }
         let files = user_files(id);
         if files.is_empty() {
             continue;
         }
-        any = true;
+        flags |= MEDIA_FILES;
         (id.as_str(), files.len()).hash(&mut h);
         for f in files.iter() {
             (f.mime.as_str(), f.name.as_str(), f.bytes.as_ptr() as usize, f.bytes.len(), f.media.as_deref()).hash(&mut h);
         }
     }
-    (any, if any { h.finish() } else { 0 })
+    (flags, if flags != 0 { h.finish() } else { 0 })
 }
 
 /// Incremental per-session transcript metadata cache (media channels + followable shell IDs).
@@ -662,8 +671,8 @@ fn with_session_scan<R>(s: &App, shown: &str, f: impl FnOnce(&mut SessionScanEnt
         let need_files = pos.is_none() || is_full || e.extras_gen != extras_gen
             || (!cold_packed && (!same_len || t.messages[start..].iter().any(|m| matches!(m, Message::User { .. }))));
         if need_files {
-            let (has_files, stamp) = user_files_stamp(&t.messages);
-            if has_files { e.media_flags |= MEDIA_FILES; }
+            let (flags, stamp) = user_files_stamp(&t.messages);
+            e.media_flags |= flags;
             e.files_stamp = stamp;
         }
         let prev_shells = (e.follow_shells.len(), e.follow_overflow);

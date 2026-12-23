@@ -1,6 +1,6 @@
 //! ⌘[ and ⌘] go back and forward through where you've been: Desktop's titlebar history
 //! (`shell/titlebar/history.ts`). Every move to another page is an entry (a session, a subagent,
-//! a new draft, Settings); a new move drops what was ahead. Back and forward open the
+//! Home, a new draft, Settings); a new move drops what was ahead. Back and forward open the
 //! entry at once, with no animation. Closing a tab or deleting a session drops its entries.
 //! Settings is one entry whose page follows the page shown (Desktop navigates between its pages
 //! with `replace`), so going back into Settings reopens the page it was left on.
@@ -25,10 +25,6 @@ impl Place {
     /// The same entry, whichever Settings page it shows.
     fn same(&self, other: &Place) -> bool {
         self.settings.is_some() && other.settings.is_some() || (self.route == other.route && self.settings == other.settings)
-    }
-
-    fn is_home(&self) -> bool {
-        self.route == Route::Home && self.settings.is_none()
     }
 }
 
@@ -82,31 +78,19 @@ impl History {
         matches!(self.cursor, Cursor::Idle(i) if self.stack.get(i).is_some_and(|cur| cur.route == *route && cur.settings == *settings))
     }
 
-    /// Whether `Route::Home` with Settings closed must still be observed (leaving a Settings
-    /// entry or settling a traversal to Home or away from Settings).
-    fn tracks_home(&self) -> bool {
-        if self.stack.get(self.index()).is_some_and(|p| p.settings.is_some()) {
-            return true;
-        }
-        matches!(
-            self.cursor,
-            Cursor::Traversing { source, target }
-                if self.stack.get(target).is_some_and(Place::is_home)
-                    || self.stack.get(source).is_some_and(|p| p.settings.is_some())
-        )
-    }
-
-    /// Where the app is now.
+    /// A window restored directly into a session still has Home behind its first page.
     fn observe(&mut self, now: Place) {
         if let Cursor::Traversing { source, target } = self.cursor {
             let resolved = if self.stack.get(target).is_some_and(|p| p.same(&now)) { target } else { source };
             self.cursor = Cursor::Idle(resolved.min(self.stack.len().saturating_sub(1)));
         }
         if self.stack.is_empty() {
-            if !now.is_home() {
-                self.stack.push(now);
+            let home = Place { route: Route::Home, settings: None };
+            if now != home {
+                self.stack.push(home);
             }
-            self.cursor = Cursor::Idle(0);
+            self.stack.push(now);
+            self.cursor = Cursor::Idle(self.stack.len() - 1);
             return;
         }
         let index = self.index().min(self.stack.len() - 1);
@@ -114,22 +98,7 @@ impl History {
             self.stack[index] = now;
             return;
         }
-        if now.is_home() {
-            // Landing on Home without settling a traversal to a stored Home entry never records
-            // Home; when leaving Settings over Home, drop it and any trailing Home placeholder.
-            if self.stack[index].settings.is_some() && self.stack[index].route == Route::Home {
-                self.stack.truncate(index);
-                while self.stack.last().is_some_and(Place::is_home) {
-                    self.stack.pop();
-                }
-                self.cursor = Cursor::Idle(self.stack.len().saturating_sub(1));
-            }
-            return;
-        }
         self.stack.truncate(index + 1);
-        while self.stack.last().is_some_and(Place::is_home) {
-            self.stack.pop();
-        }
         self.stack.push(now);
         if self.stack.len() > MAX {
             self.stack.remove(0);
@@ -196,7 +165,8 @@ pub fn bracket(ev: &KeyEvent, tx: &Tx) -> Option<bool> {
 impl App {
     /// Notes where the app is, so a move made since the last look joins the history.
     pub fn sync_history(&mut self) {
-        if *self.route == Route::Home && !self.settings_open() && !self.nav.tracks_home() {
+        // A transient landing during tab restore is not an explicit visit to Home.
+        if *self.route == Route::Home && !self.settings_open() && !self.home_shown() {
             return;
         }
         let page = self.settings_open().then(|| self.kernel.slots.get(&crate::settings::SETTINGS_PAGES).page.clone());
@@ -225,6 +195,10 @@ impl App {
             Route::Session { id, server } => {
                 crate::servers::runtime::switch(self, &server);
                 self.open(&id, tx);
+            }
+            Route::Home => {
+                self.open_home(tx);
+                crate::surfaces::split::on_navigation(self);
             }
             route => { *self.route = route; crate::surfaces::split::on_navigation(self); }
         }

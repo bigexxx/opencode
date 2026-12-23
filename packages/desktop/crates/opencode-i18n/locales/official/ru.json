@@ -1707,6 +1707,8 @@
   "ui.message.revertFiles": "Сообщения и файлы",
   "ui.message.revertUnavailable": "Не удалось получить список изменений.",
   "ui.message.revertEmpty": "Файлы не изменятся.",
+  "ui.message.revertPreviousFiles": "Предыдущий откат файлов будет отменён. Вот какие изменения это внесёт:",
+  "usage.weeklyUnavailable": "Нет данных",
   "ui.message.showLess": "Свернуть",
   "ui.message.thought": "Мысль",
   "ui.message.time.daysAgo": "{{count}} д назад",

@@ -19,6 +19,12 @@ function getView() {
 
 // Canonical palette slot matching the former `commands::order::USAGE_VIEW`.
 const PALETTE_ORDER = 560;
+const WEEKLY_INTERVAL = 300;
+const PLANS = [
+    { name: "ChatGPT", short: "OpenAI" },
+    { name: "Claude Code", short: "Claude" },
+    { name: "Fable", short: "Fable" },
+];
 
 module.exports = plugin.defineWindow((ctx) => {
     const I18n = ctx.GetService("I18n");
@@ -60,35 +66,47 @@ module.exports = plugin.defineWindow((ctx) => {
         currentLocale: null,
     };
 
+    let weeklyTimer = null;
+    function cancelWeekly() {
+        if (weeklyTimer != null) task.cancel(weeklyTimer);
+        weeklyTimer = null;
+    }
+
     function refreshWeekly() {
         if (!Server.IsLive() || state.weekly.kind === "loading") return;
-        const request = { kind: "loading", rows: state.weekly.rows };
+        cancelWeekly();
+        const request = { kind: "loading", rows: state.weekly.rows.length ? state.weekly.rows : PLANS };
         state.weekly = request;
+        changed.Fire();
         const directory = Server.EncodeUri(Composer.Directory());
         task.spawn(async () => {
-            const rows = [];
+            const rows = PLANS.map(plan => ({ ...plan, left: null }));
             for (const provider of ["openai", "claude-agent"]) {
                 if (state.weekly !== request) return;
                 const path = `/api/provider/${provider}/usage?location%5Bdirectory%5D=${directory}`;
-                const res = await Server.RequestAsync("GET", path, null, { timeout: 15 });
+                const res = await Server.RequestAsync("GET", path, null, { timeout: 15 }).catch(() => null);
                 if (state.weekly !== request) return;
-                if (!res.ok || !res.json) continue;
+                if (!res || !res.ok || !res.json) continue;
                 const usage = res.json.data || res.json;
                 for (const window of usage.windows || []) {
                     const fable = window.name.toLowerCase().includes("fable");
                     if (window.name !== "Weekly" && !fable) continue;
-                    const name = provider === "openai" ? "ChatGPT" : fable ? "Fable" : "Claude Code";
-                    const short = provider === "openai" ? "OpenAI" : fable ? "Fable" : "Claude";
-                    rows.push({ name, short, left: Math.round(window.remainingPercent), reset: window.resetsAt });
+                    const plan = rows[provider === "openai" ? 0 : fable ? 2 : 1];
+                    plan.left = Math.round(window.remainingPercent);
+                    plan.reset = window.resetsAt;
                 }
             }
             state.weekly = { kind: "ready", rows, at: System.Now() };
+            weeklyTimer = task.delay(WEEKLY_INTERVAL, () => {
+                weeklyTimer = null;
+                refreshWeekly();
+            });
             changed.Fire();
         });
     }
 
     function refreshIfDue() {
-        if (state.weekly.kind === "idle" || (state.weekly.kind === "ready" && System.Now() - state.weekly.at >= 300000)) refreshWeekly();
+        if (state.weekly.kind === "idle" || (state.weekly.kind === "ready" && System.Now() - state.weekly.at >= WEEKLY_INTERVAL * 1000)) refreshWeekly();
     }
 
     function openUsage() {
@@ -113,8 +131,10 @@ module.exports = plugin.defineWindow((ctx) => {
         id: "weekly",
         show() {
             if (!state.weekly.rows.length || (!Layout.Narrow() && Sessions.Routed() != null)) return null;
-            const label = state.weekly.rows.map(r => `${r.short}\u00a0${r.left}%`).join("\u2002");
-            const title = state.weekly.rows.map(r => `${r.name} ${r.left}%`).join(" · ");
+            const available = state.weekly.rows.filter(r => r.left != null);
+            if (!available.length) return null;
+            const label = available.map(r => `${r.short}\u00a0${r.left}%`).join("\u2002");
+            const title = available.map(r => `${r.name} ${r.left}%`).join(" · ");
             return { label, title: `${I18n.T("usage.go.weekly")} · ${I18n.T("usage.budget.left", { amount: title })}`, icon: "window-analytics" };
         },
         run: openUsage,
@@ -176,6 +196,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function clearCache(clearPublished) {
         state.invalidationGen++;
+        cancelWeekly();
         state.weekly = { kind: "idle", rows: [] };
         changed.Fire();
         refreshWeekly();
@@ -396,5 +417,9 @@ module.exports = plugin.defineWindow((ctx) => {
     ensureLimitsForActiveModel();
 
     refreshWeekly();
-    ctx.Disposing.Connect(closeState);
+    ctx.Disposing.Connect(() => {
+        cancelWeekly();
+        state.weekly = { kind: "idle", rows: [] };
+        closeState();
+    });
 });

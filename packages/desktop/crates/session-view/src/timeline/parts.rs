@@ -483,12 +483,27 @@ fn user_bubble_inner(s: &dyn ops::BubbleOps, p: &Pal, a: UserBubbleArgs<'_>) -> 
     let assistive = s.assistive();
     let (hover, compact, turn) = s.prompt_run_info(session, id, assistive);
     let face = face.hover_group_shared(hover.clone());
-    let footer = (!below).then(|| {
-        let copy = has_body.then(|| s.copy_prompt_button(p, session, id, body, turn));
-        let actions = s.user_actions(p, session, id);
-        ui::prompt_footer(p, copy, actions, sent_label(id, s.now_minute_ms()), hover, open, compact)
-    });
-    ui::wrap_bubble_row(face, status, footer.flatten(), over, moving_fold, definite_width)
+    let sent = prompt_time(p, id, s.now_minute_ms());
+    // The run shares actions, but each earlier bubble needs its own space for the time.
+    if below || status.is_some() {
+        let line = prompt_status(status, sent);
+        return ui::wrap_bubble_row(face, line, None, over, moving_fold, definite_width);
+    }
+    let copy = has_body.then(|| s.copy_prompt_button(p, session, id, body, turn));
+    let actions = s.user_actions(p, session, id);
+    let footer = ui::prompt_footer(copy, actions, sent, hover, open, compact);
+    ui::wrap_bubble_row(face, None, footer, over, moving_fold, definite_width)
+}
+
+pub(super) fn prompt_status(status: Option<El>, sent: Option<El>) -> Option<El> {
+    match (status, sent) {
+        (Some(status), Some(time)) => Some(row().gap(6.0).center_y().child(status).child(time)),
+        (status, time) => status.or(time),
+    }
+}
+
+pub(super) fn prompt_time(p: &Pal, id: &str, now: i64) -> Option<El> {
+    ui::sent_at(id).map(|ms| ui::message_time(p, ms, now))
 }
 
 /// The hover group a run of prompts shares with the footer under its last bubble (`end`), which
@@ -513,7 +528,7 @@ pub(super) fn footer_stamp<S: TimelineHost>(s: &S, t: &Transcript, id: &str) -> 
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (
-        sent_label(id, s.now_minute_ms()),
+        (ui::sent_at(id), sent_label(id, s.now_minute_ms())),
         prompt_run(t, id),
         crate::copied::is_copied(s, &copy_key(id)),
         s.user_actions_version(&t.session, id),
@@ -701,13 +716,14 @@ pub(super) fn reply_meta_stamp<S: TimelineHost>(s: &S, t: &Transcript, message: 
 
 pub(super) fn reply_meta<S: TimelineHost>(
     s: &S,
+    p: &Pal,
     t: &Transcript,
     message: usize,
-) -> (Option<String>, Vec<(String, bool, Option<String>)>) {
+) -> (Option<El>, Vec<(String, bool, Option<String>)>) {
     let facts = ui::turn_footer_facts(t, message);
     let model_name = facts.model.map(|m| s.model_name(m));
     let now_min = facts.completed.map(|_| s.now_minute_ms());
-    let time = facts.completed.zip(now_min).map(|(ms, now)| ui::time_label(ms, now));
+    let time = facts.completed.zip(now_min).map(|(ms, now)| ui::message_time(p, ms, now));
     (time, ui::build_reply_meta(&facts, model_name, now_min))
 }
 
