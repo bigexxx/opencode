@@ -22,6 +22,7 @@ type DatabaseService = Database.Interface["db"]
 const decode = Schema.decodeUnknownEffect(SessionMessage.Info)
 const decodeSync = Schema.decodeUnknownSync(SessionMessage.Info)
 const decodeStoredUser = Schema.decodeUnknownEffect(SessionStored.User)
+const decodeMetadata = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 const decodeMedia = Schema.decodeUnknownEffect(SessionMessage.MediaInfo)
 const decodePartSync = Schema.decodeUnknownSync(SessionMessage.AssistantContent)
 export const encodePart = Schema.encodeSync(SessionMessage.AssistantContent)
@@ -341,6 +342,37 @@ export const load = Effect.fn("SessionHistory.load")(function* (
   return (yield* messageEntries(db, sessionID, boundary)).map((entry) => entry.message)
 })
 
+// A checkpoint can hide the user message that started the current work. Read only its
+// metadata, stopping at idle so a background wake never inherits an earlier client's options.
+const promptMetadata = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  entries: ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>,
+) {
+  const prompt = entries.findLast(({ message }) => message.type === "user" || message.type === "idle")?.message
+  if (prompt) return prompt.type === "user" ? prompt.metadata : undefined
+  const first = entries[0]
+  if (first?.message.type !== "compaction") return
+  const row = yield* db
+    .select({
+      type: SessionMessageTable.type,
+      metadata: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.metadata')`,
+    })
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        lt(SessionMessageTable.seq, first.seq),
+        inArray(SessionMessageTable.type, ["user", "idle"]),
+      ),
+    )
+    .orderBy(desc(SessionMessageTable.seq))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  return row?.type === "user" ? Option.getOrUndefined(decodeMetadata(row.metadata)) : undefined
+})
+
 /** Message-only replay skips loading and rendering the instruction baseline. */
 export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(function* (
   db: DatabaseService,
@@ -354,6 +386,7 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
         const messages = yield* messageEntries(db, sessionID, boundary)
         return {
           initial: instructions ? yield* InstructionState.initial(db, sessionID, instructions) : [],
+          promptMetadata: instructions ? yield* promptMetadata(db, sessionID, messages) : undefined,
           entries: messages,
         }
       }),

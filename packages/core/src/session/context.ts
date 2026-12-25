@@ -33,6 +33,7 @@ import { ReferenceInstructions } from "../reference/instructions.js"
 import { SkillInstructions } from "../skill/instructions.js"
 import { Tool } from "../tool.js"
 import { modelTools } from "../tool/model-policy.js"
+import { QuickRepliesTool } from "../tool/plugin/quick-replies.js"
 import { WebSearch } from "../websearch.js"
 import { SessionCwd } from "./cwd.js"
 import { SessionCwdInstructions } from "./cwd-instructions.js"
@@ -54,6 +55,7 @@ export interface Selection {
   readonly agent: Agent.Selection & { readonly info: Agent.Info }
   readonly instructions: Instructions.List
   readonly tools: Tool.Snapshot
+  readonly toolsWithQuickReplies?: Tool.Snapshot
   readonly replModeKey?: string
 }
 
@@ -280,7 +282,9 @@ const layer = Layer.effect(
           // Last: it changes whenever the user switches agents, so the sources above stay cached.
           AgentInstructions.make(agent.info),
         ]),
-        tools,
+        // Selection precedes prompt delivery. Auxiliary requests always use the base tool set.
+        tools: { ...tools, definitions: tools.definitions.filter((tool) => tool.name !== QuickRepliesTool.name) },
+        toolsWithQuickReplies: session.parentID ? undefined : tools,
         ...(mode.repl === true ? { replModeKey: CodeModeRepl.modeKey(mode.agents) } : {}),
       }
     })
@@ -300,7 +304,13 @@ const layer = Layer.effect(
       const model = yield* resolveModel(session, { kind: "primary", agent: agent.id })
       const history = yield* SessionHistory.entriesForRunner(db, session.id, instructions, model)
       const messages = history.entries.map((entry) => entry.message)
-      return { model, initial: history.initial, messages, attachmentPaths: yield* attachmentPaths(messages) }
+      return {
+        model,
+        initial: history.initial,
+        promptMetadata: history.promptMetadata,
+        messages,
+        attachmentPaths: yield* attachmentPaths(messages),
+      }
     })
 
     const replay = Effect.fn("SessionContext.replay")(function* (
@@ -315,11 +325,16 @@ const layer = Layer.effect(
     })
 
     const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
+      const loaded = yield* primary(selection.session, selection.agent, selection.instructions)
       return {
         session: selection.session,
         agent: selection.agent,
-        tools: selection.tools,
-        ...(yield* primary(selection.session, selection.agent, selection.instructions)),
+        ...loaded,
+        // Use the same definitions for the token estimate and the model request.
+        tools:
+          selection.toolsWithQuickReplies && QuickRepliesTool.supported(loaded.promptMetadata?.experimental)
+            ? selection.toolsWithQuickReplies
+            : selection.tools,
       }
     })
 
