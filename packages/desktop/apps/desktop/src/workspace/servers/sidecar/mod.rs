@@ -713,6 +713,8 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
 
     let bundled_version = if reuse || !resolved.bundled { None } else { resolved.version.clone() };
     let version = match policy {
+        // Reuse a healthy local service until the user chooses the existing restart action.
+        VersionPolicy::Standard if net_trust::sidecar::manual_updates() => None,
         VersionPolicy::Standard => {
             bundled_version.as_deref().and_then(|v| cli::service_version(isolated, mode, v))
         }
@@ -757,7 +759,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
     let discovered = match run(version.as_deref()) {
         Ok(found) => found,
         Err(err)
-            if resolved.bundled
+            if !net_trust::sidecar::manual_updates() && resolved.bundled
                 && cli::should_retry_ensure(version.as_deref(), &err)
                 && resolved.version.is_some() =>
         {

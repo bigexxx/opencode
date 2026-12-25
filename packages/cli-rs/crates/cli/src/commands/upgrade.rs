@@ -48,6 +48,9 @@ const STALL: Duration = Duration::from_secs(30);
 const INTERRUPTED: &str = "Interrupted; nothing was changed";
 
 pub fn run(_context: &Context, args: &UpgradeArgs) -> error::Result<()> {
+    if crate::help::manual_updates() {
+        bail!("Install a reviewed local build to upgrade this fork.");
+    }
     if let Some(sibling) = opencode_util::bundle::unified_server() {
         if args.check {
             let paths = Paths::from_env()?;

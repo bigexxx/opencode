@@ -1,8 +1,11 @@
 import { Effect } from "effect"
 import { Npm } from "@opencode/util/npm"
+import { manualUpdates } from "@opencode/util/distribution"
 import { importModule, resolveModule } from "@opencode/util/runtime-import"
 
 export const loadSDKFactory = Effect.fnUntraced(function* (npm: Npm.Interface, packageName: string) {
+  if (manualUpdates && packageName.startsWith("file://"))
+    return yield* Effect.die(new Error("Local provider files require a reviewed build"))
   const installedPath = packageName.startsWith("file://")
     ? packageName
     : yield* npm.add(installSpec(packageName)).pipe(

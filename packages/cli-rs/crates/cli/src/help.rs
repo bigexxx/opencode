@@ -7,6 +7,10 @@ use crate::args::{Flag, Shell, Spec};
 use crate::prompt::wrap;
 use crate::{completions, output, parse};
 
+pub fn manual_updates() -> bool {
+    option_env!("OPENCODE_MANUAL_UPDATES_ONLY") != Some("0")
+}
+
 // Like the TypeScript CLI, a build without OPENCODE_VERSION reports "local".
 pub const VERSION: &str = match option_env!("OPENCODE_VERSION") {
     Some(version) => version,

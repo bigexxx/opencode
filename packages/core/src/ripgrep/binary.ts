@@ -9,6 +9,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { manualUpdates } from "@opencode/util/distribution"
 import { install, privateDirectory, sha256, write } from "../util/private-executable.js"
 import { which } from "../util/which.js"
 import bundled from "./bundled.js"
@@ -118,6 +119,7 @@ export namespace RipgrepBinary {
           const found = yield* existing
           if (found) return found
           if (bundled) return yield* installBundled(bundled)
+          if (manualUpdates) return yield* Effect.fail(new Error("Install ripgrep locally to enable file search"))
 
           // ripgrep's glibc build can't run on musl, so musl arm64 machines, found by their loader, take the musl one.
           const musl =

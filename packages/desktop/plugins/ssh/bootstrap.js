@@ -3,6 +3,7 @@
 // tries starting an already-installed CLI, and installs from npm only when no usable CLI starts.
 
 const command = require("./command");
+const manualUpdates = false;
 const decode = require("./decode");
 
 const TARBALL_RE = /^https:\/\/registry\.npmjs\.org\/@opencode\/cli-[A-Za-z0-9-]+\/-\/cli-[A-Za-z0-9.+-]+\.tgz$/;
@@ -121,6 +122,10 @@ module.exports = function createBootstrap(deps) {
                 }
                 lastServiceDetail = startedExisting.failure.detail || "";
             }
+        }
+        if (manualUpdates) {
+            fail(attempt, command.failure("install", "Install a reviewed OpenCode CLI on this host and reconnect."));
+            return;
         }
         const probe = await ssh(attempt, args, command.PROBE_SCRIPT, 600);
         if (!probe) {

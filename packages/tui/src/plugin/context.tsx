@@ -18,6 +18,7 @@ import { stat } from "fs/promises"
 import { fileURLToPath } from "url"
 import type { InlineMathRenderer, Page } from "@opencode/plugin/tui/context"
 import { Host } from "@opencode/plugin/host"
+import { manualUpdates, trustedPackages } from "@opencode/util/distribution"
 import { resolveSlots, type Claim } from "./structure"
 import { createStore, produce, reconcile as reconcileStore, unwrap } from "solid-js/store"
 import { isDeepEqual } from "remeda"
@@ -109,7 +110,9 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
       (plugin): plugin is PluginInfo & { readonly source: { readonly type: "package" } | { readonly type: "local" } } =>
         plugin.state.status === "active" &&
         plugin.features.tui === true &&
-        (plugin.source.type === "package" || plugin.source.type === "local"),
+        (plugin.source.type === "package"
+          ? !manualUpdates || trustedPackages.has(plugin.source.target)
+          : !manualUpdates && plugin.source.type === "local"),
     ),
   )
   const directory = config.path ? path.dirname(config.path) : process.cwd()
@@ -308,7 +311,7 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
       [
         ...(
           await trace("discover", { reconciliation: id, directories: props.directories }, () =>
-            discoverPluginTargets(props.directories),
+            discoverPluginTargets(manualUpdates ? [] : props.directories),
           )
         ).map((entry) => ({
           entry,

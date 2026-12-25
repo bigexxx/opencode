@@ -18,6 +18,7 @@ fn main() {
         println!("cargo:rerun-if-changed=web_plugins.rs");
     }
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_BUILD_CHANNEL");
+    println!("cargo:rerun-if-env-changed=OPENCODE_MANUAL_UPDATES_ONLY");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_PACKAGED");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_WINDOW_TITLE");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_VERSION");

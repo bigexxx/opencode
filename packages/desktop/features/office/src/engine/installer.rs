@@ -73,6 +73,12 @@ impl Version {
     }
 
     pub fn accepted(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if net_trust::sidecar::manual_updates()
+            && let Some(pin) = option_env!("OPENCODE_OFFICE_ENGINE_VERSION")
+        {
+            return self.revision == OFFICE_ENGINE_REVISION && Self::parse(pin) == Some(self);
+        }
         self.revision == OFFICE_ENGINE_REVISION
     }
 }
@@ -134,7 +140,7 @@ impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mb = |b: &u64| b.div_ceil(1_000_000);
         match self {
-            Self::NotPublished => write!(f, "This build has no Office viewer engine download for its platform."),
+            Self::NotPublished => write!(f, "No download available. Install the approved Office engine manually."),
             Self::Incompatible { expected, served } => write!(
                 f,
                 "No compatible Office viewer engine is available for this build (needs revision {expected}, manifest serves {served}). Update OpenCode to use the Office viewer."

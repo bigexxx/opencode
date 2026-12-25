@@ -2,6 +2,7 @@ export * as PluginUpdate from "./update.js"
 
 import { Context, Effect, Exit, Layer, Option, PubSub, Stream } from "effect"
 import { Npm } from "@opencode/util/npm"
+import { manualUpdates } from "@opencode/util/distribution"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
@@ -36,7 +37,7 @@ const layer = Layer.effect(
     const changes = yield* PubSub.unbounded<Change>()
     const intervals = yield* PubSub.unbounded<number>()
     let cycle = 0
-    if (npm !== Npm.unsupportedService) {
+    if (!manualUpdates && npm !== Npm.unsupportedService) {
       yield* Effect.sleep(interval).pipe(
         Effect.andThen(Effect.suspend(() => PubSub.publish(intervals, ++cycle))),
         Effect.forever,
@@ -64,22 +65,29 @@ const layer = Layer.effect(
         ),
       // Serialize per target so a concurrent update cannot clear the in-progress flag of another still running.
       update: (target) =>
-        locks.withLock(target)(
-          Effect.gen(function* () {
-            const outdated = status.get(target)?.outdated ?? false
-            yield* PubSub.publish(changes, { target, outdated, updating: true })
-            yield* npm.update(target).pipe(
-              Effect.tap(() => Effect.sync(() => status.delete(target))),
-              Effect.onExit((exit) =>
-                PubSub.publish(changes, {
-                  target,
-                  outdated: Exit.isSuccess(exit) ? false : outdated,
-                  updating: false,
-                }),
-              ),
+        manualUpdates
+          ? Effect.fail(
+              new Npm.InstallFailedError({
+                dir: target,
+                cause: new Error("Update plugins through a reviewed local build"),
+              }),
             )
-          }),
-        ),
+          : locks.withLock(target)(
+              Effect.gen(function* () {
+                const outdated = status.get(target)?.outdated ?? false
+                yield* PubSub.publish(changes, { target, outdated, updating: true })
+                yield* npm.update(target).pipe(
+                  Effect.tap(() => Effect.sync(() => status.delete(target))),
+                  Effect.onExit((exit) =>
+                    PubSub.publish(changes, {
+                      target,
+                      outdated: Exit.isSuccess(exit) ? false : outdated,
+                      updating: false,
+                    }),
+                  ),
+                )
+              }),
+            ),
       changes: () => Stream.fromPubSub(changes),
       intervals: () => Stream.fromPubSub(intervals),
     })

@@ -49,10 +49,16 @@ def check_inputs():
         run("bash", "-n", scripts / name)
 
 
-def build():
+def build(team):
     env = dict(os.environ)
     env.pop("OPENCODE_RELEASE", None)
+    if not env.get("OPENCODE_FORK_BUILD"):
+        env["OPENCODE_FORK_BUILD"] = "bigexxx-" + output("git", "rev-parse", "--short=12", "HEAD")
     env.update(
+        OPENCODE_MANUAL_UPDATES_ONLY="1",
+        OPENCODE_BROWSER_ENGINE_VERSION="158.0.7.76001", OPENCODE_OFFICE_ENGINE_VERSION="0.5.1.15",
+        OPENCODE_BROWSER_ENGINE_TRUST=f"publisher:{team}", OPENCODE_OFFICE_ENGINE_TRUST=f"publisher:{team}",
+        OPENCODE_BROWSER_ENGINE_SOURCE="", OPENCODE_OFFICE_ENGINE_SOURCE="", OPENCODE_BROWSER_CEF_TRUST="",
         OPENCODE_CHANNEL="latest", OPENCODE_VERSION=version, OPENCODE_TARGET="darwin-arm64",
         OPENCODE_DESKTOP_NO_UPDATER="1", OPENCODE_RUNE_VERSION=version,
         OPENCODE_RUNE_BUILD_CHANNEL="stable", OPENCODE_RUNE_TARGET="aarch64-apple-darwin",
@@ -105,7 +111,7 @@ def main():
     if args.check:
         return
     if args.build:
-        build()
+        build(args.team)
     contents = app / "Contents"
     require((contents / "Info.plist").is_file(), f"Missing {app}; use --build to stage Rune")
     info = plistlib.loads((contents / "Info.plist").read_bytes())

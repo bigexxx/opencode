@@ -12,6 +12,7 @@ const service = require("./service");
 const decode = require("./decode");
 
 const RESULTS_KEPT = 64;
+const manualUpdates = false;
 
 module.exports = plugin.defineApp((ctx) => {
     const Process = ctx.GetService("Process");
@@ -745,6 +746,9 @@ module.exports = plugin.defineApp((ctx) => {
             return call(events);
         }
         if (kind === "installOpencode") {
+            if (manualUpdates) {
+                throw new Error("Install a reviewed OpenCode CLI in this distribution and reconnect.");
+            }
             return call([(a) => ({ type: "update", distro: arg, attempt: a })]);
         }
         if (kind === "addServer") {

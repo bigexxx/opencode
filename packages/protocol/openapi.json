@@ -29163,6 +29163,29 @@
           "version": {
             "type": "string"
           },
+          "experimental": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pid": {
             "type": "integer",
             "minimum": 0,

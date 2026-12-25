@@ -1,4 +1,5 @@
 import { hostname } from "node:os"
+import { forkBuild } from "@opencode/util/distribution"
 import { Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
@@ -26,6 +27,7 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
           const info = yield* ServerInfo.Service
           return {
             version: info.app.version ?? "unknown",
+            ...(forkBuild ? { experimental: { build: forkBuild } } : {}),
             pid: process.pid ?? 0,
             hostname: hostname() || undefined,
             urls: info.urls(),

@@ -157,7 +157,7 @@ impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mb = |b: &u64| b.div_ceil(1_000_000);
         match self {
-            Self::NotPublished => write!(f, "this build has no browser engine download for its platform"),
+            Self::NotPublished => write!(f, "no download available; install the approved browser engine manually"),
             Self::Incompatible { expected, served } => write!(f, "no compatible browser engine is published (expected revision {expected}, manifest served {served})"),
             Self::Unreachable { host, why } => write!(f, "couldn't reach {host} ({why:?})"),
             Self::Blocked { host, status } | Self::Server { host, status } => write!(f, "{host} answered HTTP {status}"),
@@ -302,6 +302,11 @@ impl Version {
 
     /// Whether this build speaks to an engine of this version.
     pub fn accepted(self) -> bool {
+        #[cfg(feature = "engine")]
+        if net_trust::sidecar::manual_updates() {
+            return option_env!("OPENCODE_BROWSER_ENGINE_VERSION")
+                .map_or(self.revision == ENGINE_REVISION, |pin| Self::parse(pin) == Some(self));
+        }
         matches!(self.revision, ENGINE_REVISION | UPSTREAM_REVISION)
     }
 }
@@ -550,6 +555,7 @@ fn sweep_stale_locks(root: &Path, keep: Version) {
 /// before removing so running Windows engines stay intact.
 #[cfg(feature = "engine")]
 pub(crate) fn remove_old(root: &Path, keep: Version) {
+    if net_trust::sidecar::manual_updates() { return; }
     let versions = installed_versions(root);
     let candidates = net_trust::sidecar::removable_versions(&versions, keep, |v| v.revision);
     for v in candidates {

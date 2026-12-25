@@ -130,6 +130,10 @@ pub(crate) struct Release {
 
 fn inputs() -> (String, String) {
     #[cfg(not(target_arch = "wasm32"))]
+    if net_trust::sidecar::manual_updates() {
+        return (String::new(), TRUST.to_owned());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     let runtime = net_trust::sidecar::debug_env_string;
     #[cfg(target_arch = "wasm32")]
     let runtime = |_: &str| None::<String>;

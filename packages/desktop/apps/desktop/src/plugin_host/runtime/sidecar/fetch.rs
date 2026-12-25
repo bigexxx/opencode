@@ -364,6 +364,10 @@ pub(super) fn spawn_fetch(req: FetchRequest, waker: Option<rune::Waker>, wake_al
 
 async fn fetch_on_worker(req: FetchRequest) -> FetchOutcome {
     let FetchRequest { server, server_key, server_label, is_local, include_files, home_dir, project_dirs, managed, cached, latest_scope_gen, tag } = req;
+    // Keep sessions available without importing executable GUI bundles from the server.
+    if include_files && option_env!("OPENCODE_MANUAL_UPDATES_ONLY") == Some("1") {
+        return FetchOutcome::Unsupported { tag };
+    }
     let mut retry_idx = if managed { 0 } else { EMPTY_INVENTORY_DELAYS_MS.len() };
     let plugins = match list_plugins_ready(&server, home_dir.as_deref(), &mut retry_idx).await {
         Ok(PluginEndpoint::Supported(list)) => list,

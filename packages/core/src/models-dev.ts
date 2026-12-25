@@ -8,6 +8,7 @@ import { FreeformFormat } from "@opencode/schema/tool"
 import { App } from "./app.js"
 import { bytesToBase64 } from "@opencode/util/base64"
 import { Hash } from "@opencode/util/hash"
+import { manualUpdates } from "@opencode/util/distribution"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "./bus.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -1241,7 +1242,55 @@ export const layer = (options?: Options) =>
         )
       }, Effect.orDie)
 
-      const [cached, invalidate] = yield* Effect.cachedInvalidateWithTTL(populate(), Duration.infinity)
+      const catalog = manualUpdates
+        ? Effect.gen(function* () {
+            const original = yield* bundledSnapshot.pipe(Effect.orDie)
+            const incoming = yield* populate()
+            if (incoming === original) return original
+            const byID = new Map(incoming.map((entry) => [entry.info.id, entry]))
+            // Catalog refreshes may update data but never endpoints, headers, SDKs or credential sources.
+            return original.map((entry) => {
+              const next = byID.get(entry.info.id)
+              if (!next) return entry
+              const merge = (pinned: readonly Model.Info[], latest: readonly Model.Info[]) => {
+                const models = new Map(latest.map((model) => [model.id, model]))
+                const known = pinned.map((model) => {
+                  const data = models.get(model.id)
+                  models.delete(model.id)
+                  return data ? { ...model, cost: data.cost, limit: data.limit, status: data.status } : model
+                })
+                // New models must share a reviewed transport. In particular modes cannot
+                // carry in a different baseURL, auth headers, or arbitrary request options.
+                const route = (model: Model.Info, provider: Provider.Info) =>
+                  JSON.stringify([
+                    model.package ?? provider.package,
+                    model.settings?.baseURL ?? provider.settings?.baseURL,
+                  ])
+                const routes = new Set(pinned.map((model) => route(model, entry.info)))
+                const added = Array.from(models.values()).filter(
+                  (model) =>
+                    model.providerID === entry.info.id &&
+                    !model.headers &&
+                    !model.body &&
+                    Object.keys(model.settings ?? {}).every((key) => key === "baseURL" || key === "provider") &&
+                    next.info.package === entry.info.package &&
+                    next.info.settings?.baseURL === entry.info.settings?.baseURL &&
+                    routes.has(route(model, next.info)),
+                )
+                return [...known, ...added]
+              }
+              return {
+                ...entry,
+                models: merge(entry.models, next.models),
+                speeds:
+                  entry.speeds || next.speeds
+                    ? merge(entry.speeds ?? entry.models, next.speeds ?? next.models)
+                    : undefined,
+              }
+            })
+          })
+        : populate()
+      const [cached, invalidate] = yield* Effect.cachedInvalidateWithTTL(catalog, Duration.infinity)
       const get = (speeds = false, promotions = false) =>
         cached.pipe(Effect.map((snapshots) => view(snapshots, speeds, promotions)))
 

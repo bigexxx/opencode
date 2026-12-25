@@ -8,6 +8,7 @@ import { createPluginSources } from "@opencode/plugin/source"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Hash } from "@opencode/util/hash"
 import { Npm } from "@opencode/util/npm"
+import { manualUpdates } from "@opencode/util/distribution"
 import { Deferred, Effect, FiberSet, PubSub, Schema, Stream } from "effect"
 import path from "path"
 import { readFile, realpath, stat } from "node:fs/promises"
@@ -89,7 +90,10 @@ const IGNORED_GUI_DIRS = [".git", "node_modules", "target"]
 
 function watchTarget(file: string, ignore?: readonly string[]): Promise<Watcher.WatchInput> {
   return stat(file).then(
-    (info) => (info.isDirectory() ? { path: file, type: "directory", ...(ignore?.length ? { ignore } : {}) } : { path: file, type: "file" }),
+    (info) =>
+      info.isDirectory()
+        ? { path: file, type: "directory", ...(ignore?.length ? { ignore } : {}) }
+        : { path: file, type: "file" },
     (cause) => {
       if (path.dirname(file) === file) throw cause
       return watchTarget(path.dirname(file))
@@ -129,7 +133,7 @@ const load = Effect.fn("PluginModule.load")(function* (
   const npm = yield* Npm.Service
   const installed = local
     ? undefined
-    : options?.install === false
+    : !manualUpdates && options?.install === false
       ? yield* npm.resolve(operation.target)
       : yield* npm.add(operation.target)
   // Legacy auto-discovery still admits standalone server sources. Configured

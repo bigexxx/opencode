@@ -1,6 +1,7 @@
 import { Service, type Endpoint, type EnsureOptions } from "@opencode/client/effect/service"
 import { ClientError, isUnauthorizedError, OpenCode } from "@opencode/client/promise"
 import { OPENCODE_VERSION } from "../version"
+import { forkBuild, manualUpdates } from "@opencode/util/distribution"
 import { Effect, Option, Redacted } from "effect"
 import { Server, Standalone } from "../commands/commands"
 import { Env } from "../env"
@@ -52,15 +53,26 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
     return { endpoint: yield* start(), standalone: true } satisfies Resolved
   }
 
-  const mismatch = args.mismatch ?? "ignore"
+  const warn = manualUpdates && args.mismatch === "replace"
+  const mismatch = warn ? "ignore" : (args.mismatch ?? "ignore")
   const options = yield* ServiceConfig.options({ checkVersion: mismatch !== "ignore" })
   if (args.autostart === false) {
     const endpoint = yield* Service.discover({ ...options, version: undefined })
     if (!endpoint) return { endpoint: yield* start(), standalone: true } satisfies Resolved
     return { endpoint, service: managedService(options) } satisfies Resolved
   }
+  const endpoint = yield* resolveManaged({ ...options, onStart: args.onStart }, mismatch)
+  if (warn) {
+    const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
+    const info = yield* Effect.tryPromise({
+      try: () => client.server.info({ signal: AbortSignal.timeout(5_000) }),
+      catch: (cause) => connectError(endpoint, cause),
+    })
+    if (info.experimental?.build !== forkBuild || info.version !== OPENCODE_VERSION)
+      process.stderr.write("Local server build differs. To replace it explicitly, run opencode service restart.\n")
+  }
   return {
-    endpoint: yield* resolveManaged({ ...options, onStart: args.onStart }, mismatch),
+    endpoint,
     service: managedService(options),
   } satisfies Resolved
 })

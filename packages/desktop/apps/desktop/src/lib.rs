@@ -525,7 +525,14 @@ pub fn run_native() {
     }
     // Before anything else starts: an update helper exits here before runtime/feature init.
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    updater::apply::run_if_asked();
+    if net_trust::sidecar::manual_updates() {
+        if std::env::args_os().any(|arg| arg == "--apply-update") {
+            eprintln!("This build requires manual installation.");
+            return;
+        }
+    } else {
+        updater::apply::run_if_asked();
+    }
     #[cfg(target_os = "linux")]
     rune::handoff::exit_after_appimage_install_if_asked();
     // Configure mimalloc on Linux before any `run_native` helper allocates on the main thread so

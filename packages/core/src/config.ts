@@ -50,6 +50,8 @@ export function parseInline(text: string): Option.Option<Document> {
 export type IntegrationResult = ConfigIntegration.IntegrationResult
 
 export interface Interface {
+  /** The global configuration root selected by discovery, if enabled. */
+  readonly globalDirectory?: string
   /** Returns location config documents and discovery sources from lowest to highest priority. */
   readonly entries: () => Effect.Effect<Entry[]>
   /** Compatibility roots consumed by internal compatibility plugins. */
@@ -591,6 +593,7 @@ export const layer = (options?: Options) =>
       )
 
       return Service.of({
+        globalDirectory: initial.global,
         entries: Effect.fnUntraced(function* () {
           return configs
         }),

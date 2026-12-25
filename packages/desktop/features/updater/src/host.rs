@@ -259,7 +259,7 @@ impl HostGate {
 }
 
 fn eval_host_gate(decision: Decision) -> HostGate {
-    if option_env!("OPENCODE_DESKTOP_NO_UPDATER") == Some("1") {
+    if net_trust::sidecar::manual_updates() || option_env!("OPENCODE_DESKTOP_NO_UPDATER") == Some("1") {
         return HostGate::EnvDisabled;
     }
     if !decision.allowed() || decision == Decision::OptedIn {

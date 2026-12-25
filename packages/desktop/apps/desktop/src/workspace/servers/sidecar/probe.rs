@@ -245,6 +245,14 @@ pub(super) fn probe_result(info: &Info, agent: &mut ProbeAgent) -> ProbeOutcome 
     {
         return ProbeOutcome::Unavailable;
     }
+    // Keep service.json and the wire version untouched. The local mismatch notice also
+    // distinguishes builds of the same upstream version, including unmarked servers.
+    let version = match option_env!("OPENCODE_FORK_BUILD") {
+        Some(build) if net_trust::sidecar::manual_updates()
+            && body.pointer("/experimental/build").and_then(Value::as_str) != Some(build) =>
+            format!("{version} (different build)"),
+        _ => version,
+    };
     let state = match status {
         200..=299 => ServiceState::Ready,
         500 => ServiceState::Failed,

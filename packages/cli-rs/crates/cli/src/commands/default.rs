@@ -49,7 +49,7 @@ pub fn run(context: &Context, args: &RootArgs) -> error::Result<()> {
             standalone: context.server.standalone,
             client_version: crate::help::VERSION.to_owned(),
             standalone_fallback: false,
-            replace: true,
+            replace: !crate::help::manual_updates(),
             on_start: Some(|reason| match reason {
                 connect::Reason::Missing => {
                     log::info!("background service starting reason=missing");
@@ -67,6 +67,14 @@ pub fn run(context: &Context, args: &RootArgs) -> error::Result<()> {
     ))?;
     // A managed service's client follows the service when it restarts on a new port or password.
     let client = opencode_service::follow::client(transport, &connection, &paths, &env)?;
+    if crate::help::manual_updates()
+        && matches!(connection.source, connect::Source::Service { .. })
+        && let Some(build) = option_env!("OPENCODE_FORK_BUILD")
+        && let Ok(info) = runtime.block_on(client.server_info())
+        && info.experimental.and_then(|item| item.build).as_deref() != Some(build)
+    {
+        eprintln!("Local server build differs. To replace it explicitly, run opencode service restart.");
+    }
     // A `--session` ID the server does not know becomes the ID of the session the first prompt creates.
     let session = match &args.session {
         Some(id) => {
@@ -137,7 +145,11 @@ pub fn run(context: &Context, args: &RootArgs) -> error::Result<()> {
         keep: Box::new(connection),
         plugins: Some(plugins),
         resume_token: context.resume_token.clone(),
-        updater: Some(Box::new(move |tui| super::updater::start(tui, updater_paths, !local))),
+        updater: if crate::help::manual_updates() {
+            None
+        } else {
+            Some(Box::new(move |tui| super::updater::start(tui, updater_paths, !local)))
+        },
     })?;
     Ok(())
 }

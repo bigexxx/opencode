@@ -158,6 +158,9 @@ pub(crate) struct Release {
 
 /// The engine source and trust rule in force: the build's, or in debug builds the env overrides.
 fn inputs() -> (String, String) {
+    if net_trust::sidecar::manual_updates() {
+        return (String::new(), TRUST.to_owned());
+    }
     (
         debug_env_string("OPENCODE_BROWSER_ENGINE_SOURCE").unwrap_or_else(|| SOURCE.to_owned()),
         debug_env_string("OPENCODE_BROWSER_ENGINE_TRUST").unwrap_or_else(|| TRUST.to_owned()),

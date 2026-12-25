@@ -15,6 +15,7 @@ import {
   type VideoModel,
 } from "@opencode/ai/effect"
 import { Npm } from "@opencode/util/npm"
+import { manualUpdates } from "@opencode/util/distribution"
 import type { DeepMutable } from "./schema.js"
 import { importModule, resolveModule } from "@opencode/util/runtime-import"
 import { Bus } from "./bus.js"
@@ -54,6 +55,8 @@ export const loadPackage = Effect.fn("Provider.loadPackage")(function* (input: s
   const specifier = AISDKNative.packageName(input)
   const builtin = ProviderPackages.load(specifier)
   if (builtin) return yield* importPackage(specifier, specifier, builtin)
+  if (manualUpdates)
+    return yield* new LoadError({ package: specifier, cause: new Error("Use a bundled provider in this build") })
   const resolved = yield* Effect.sync(() => {
     if (specifier.startsWith("file://") || specifier.startsWith("@opencode/ai/")) return specifier
     try {

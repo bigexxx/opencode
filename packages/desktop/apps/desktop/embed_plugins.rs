@@ -274,7 +274,17 @@ fn embed_js_plugins(
         let mut scripts: Vec<(String, String)> = Vec::new();
         let mut non_locale_files: Vec<(String, std::path::PathBuf)> = Vec::with_capacity(files.len());
         for (rel, path) in files {
-            let read_res = std::fs::read(&path);
+            let mut read_res = std::fs::read(&path);
+            // Compile the policy into the app half, before hashing and bytecode caching.
+            if matches!((id.as_str(), rel.as_str()), ("ssh", "bootstrap.js") | ("wsl", "app.js"))
+                && std::env::var("OPENCODE_MANUAL_UPDATES_ONLY").as_deref() == Ok("1")
+            {
+                let raw = read_res.expect("read remote bootstrap");
+                let src = String::from_utf8(raw).expect("remote bootstrap UTF-8");
+                let flag = "const manualUpdates = false;";
+                assert_eq!(src.matches(flag).count(), 1, "missing build policy in {id}/{rel}");
+                read_res = Ok(src.replace(flag, "const manualUpdates = true;").into_bytes());
+            }
             let bytes = read_res.as_deref().unwrap_or(&[]);
             hash = fnv1a_64_update(hash, rel.as_bytes());
             hash = fnv1a_64_update(hash, &[0]);

@@ -4,12 +4,14 @@ import type { EventDomain } from "@opencode/plugin/effect/event"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Document, type Entry } from "@opencode/schema/config"
 import type { ServerConfig } from "@opencode/schema/mcp"
+import path from "node:path"
+import { manualUpdates } from "@opencode/util/distribution"
 import { Effect, Stream } from "effect"
 import { Config } from "../../config.js"
 import { Mcp } from "../../mcp/index.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 
-function apply(mcp: Mcp.Interface, loaded: { readonly entries: readonly Entry[] }) {
+function apply(mcp: Mcp.Interface, loaded: { readonly entries: readonly Entry[] }, globalDirectory?: string) {
   return mcp.transform((editor) => {
     const documents = loaded.entries.filter((entry): entry is Document => entry.type === "document")
     // Global timeout defaults merge in config order; each server can override them.
@@ -20,6 +22,16 @@ function apply(mcp: Mcp.Interface, loaded: { readonly entries: readonly Entry[] 
     const servers = new Map<string, ServerConfig>()
     for (const document of documents) {
       for (const [name, server] of Object.entries(document.info.mcp?.servers ?? {})) {
+        if (manualUpdates && server.type === "local") {
+          // Project configuration must not start a package manager or a wrapper script.
+          if (!document.path || path.dirname(document.path) !== globalDirectory) continue
+          const executable = path
+            .basename(server.command[0] ?? "")
+            .replace(/\.(cmd|exe|bat)$/i, "")
+            .toLowerCase()
+          if (["npx", "npm", "bunx", "pnpm", "yarn", "uvx", "pipx"].includes(executable)) continue
+          if (["bun", "uv"].includes(executable) && ["x", "tool", "run"].includes(server.command[1] ?? "")) continue
+        }
         servers.set(name, server)
       }
     }
@@ -36,7 +48,7 @@ const observe = Effect.fnUntraced(function* (config: Config.Interface, event: Ev
     event,
     mcp.reload().pipe(Effect.catchCause((cause) => Effect.logError("failed to reload MCP config", { cause }))),
   )
-  yield* apply(mcp, loaded)
+  yield* apply(mcp, loaded, config.globalDirectory)
 })
 
 export const Plugin = define({

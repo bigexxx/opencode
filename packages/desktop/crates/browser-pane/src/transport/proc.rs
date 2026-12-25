@@ -344,6 +344,10 @@ pub(crate) fn spawn_and_attach(
     if !link.current() || is_sock_preserved(sock, Some(profile)) {
         return;
     }
+    #[cfg(target_os = "macos")]
+    if net_trust::sidecar::manual_updates() && macos_bundle_damaged(engine) {
+        return link.set(EngineStatus::Failed(Fault::Untrusted(installer::Distrust::Rule).into()));
+    }
     let spawn_sock = prepare_spawn_socket(sock, profile);
     let mut link = link.clone();
     link.sock = spawn_sock.clone();
@@ -731,6 +735,7 @@ fn macos_bundle_damaged(engine: &Installed) -> bool {
 }
 
 fn discard(engine: &Installed) {
+    if net_trust::sidecar::manual_updates() { return; }
     if let (Some(version), Some(root)) = (engine.version, installer::try_engines_root()) {
         installer::discard(&root, version);
         crate::cef_runtime::discard(&root, version.cef);

@@ -9,6 +9,8 @@ import { EffectFlock } from "./effect-flock.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 import { filesystem } from "./effect/app-node-platform.js"
 import { NpmConfig } from "./npm-config.js"
+import { manualUpdates, trustedPackages } from "./distribution.js"
+import { packageDigest } from "./package-digest.js"
 
 export class InstallFailedError extends Schema.TaggedError<InstallFailedError>()("NpmInstallFailedError", {
   add: Schema.Array(Schema.String).pipe(Schema.optional),
@@ -142,8 +144,7 @@ async function parse(pkg: string): Promise<Target | undefined> {
 }
 
 function key(pkg: string, target: Target | undefined) {
-  if (target?.type === "git")
-    return `git-${target.slug}-${createHash("sha256").update(pkg).digest("hex").slice(0, 12)}`
+  if (target?.type === "git") return `git-${target.slug}-${createHash("sha256").update(pkg).digest("hex").slice(0, 12)}`
   if (target?.type === "registry") return sanitize(`${target.name}@${target.spec}`)
   return sanitize(pkg)
 }
@@ -213,13 +214,13 @@ const layer = Layer.effect(
       return latest ? path.join(dir, latest) : undefined
     })
     const mkdir = (dir: string) =>
-      fs.makeDirectory(dir, { recursive: true }).pipe(
-        Effect.mapError((cause) => new InstallFailedError({ dir, cause })),
-      )
+      fs
+        .makeDirectory(dir, { recursive: true })
+        .pipe(Effect.mapError((cause) => new InstallFailedError({ dir, cause })))
     const remove = (target: string, dir: string) =>
-      fs.remove(target, { recursive: true, force: true }).pipe(
-        Effect.mapError((cause) => new InstallFailedError({ dir, cause })),
-      )
+      fs
+        .remove(target, { recursive: true, force: true })
+        .pipe(Effect.mapError((cause) => new InstallFailedError({ dir, cause })))
     const rename = (from: string, to: string, dir: string) =>
       fs.rename(from, to).pipe(Effect.mapError((cause) => new InstallFailedError({ dir, cause })))
     const installedName = Effect.fnUntraced(function* (pkg: string, dir: string, target?: Target) {
@@ -241,7 +242,10 @@ const layer = Layer.effect(
           .pipe(Effect.flatMap(Schema.decodeUnknownEffect(PackageJson)), Effect.option)
         return Option.isSome(manifest) ? manifest.value.version : undefined
       }
-      for (const file of [path.join(root, "package-lock.json"), path.join(root, "node_modules", ".package-lock.json")]) {
+      for (const file of [
+        path.join(root, "package-lock.json"),
+        path.join(root, "node_modules", ".package-lock.json"),
+      ]) {
         const lock = yield* afs
           .readJson(file)
           .pipe(Effect.flatMap(Schema.decodeUnknownEffect(PackageLock)), Effect.option)
@@ -256,7 +260,7 @@ const layer = Layer.effect(
         .readJson(path.join(dir, "package.json"))
         .pipe(Effect.flatMap(Schema.decodeUnknownEffect(PackageJson)), Effect.option)
       const manifestVersion = Option.isSome(manifest) ? manifest.value.version : undefined
-      const revision = target ? (yield* installedRevision(root, name, target)) ?? manifestVersion : undefined
+      const revision = target ? ((yield* installedRevision(root, name, target)) ?? manifestVersion) : undefined
       const version = target?.type === "git" ? revision : manifestVersion
       return {
         directory: dir,
@@ -316,6 +320,24 @@ const layer = Layer.effect(
       dir: string,
       update: boolean,
     ) {
+      if (manualUpdates) {
+        const digest = trustedPackages.get(pkg)
+        const active = digest && !update ? yield* current(dir) : undefined
+        if (!active || !digest)
+          return yield* new InstallFailedError({
+            dir,
+            add: [pkg],
+            cause: new Error("Manual package approval required"),
+          })
+        const actual = yield* Effect.tryPromise({
+          try: () => packageDigest(active),
+          catch: (cause) => new InstallFailedError({ dir, add: [pkg], cause }),
+        })
+        if (actual !== digest)
+          return yield* new InstallFailedError({ dir, add: [pkg], cause: new Error("Package integrity check failed") })
+        const name = yield* installedName(pkg, active, target)
+        return yield* metadata(active, name, path.join(active, "node_modules", name), target)
+      }
       yield* flock.acquire(`npm-install:${dir}`)
       const active = yield* current(dir)
       const name = yield* installedName(pkg, active ?? dir, target)
@@ -398,7 +420,9 @@ const layer = Layer.effect(
           const maximumAge = name.startsWith(".staging-") ? stagingRetention : retention
           if (!Number.isFinite(timestamp) || keep.has(name) || now - timestamp <= maximumAge) return Effect.void
           return remove(path.join(dir, name), dir).pipe(
-            Effect.catchCause((cause) => Effect.logWarning("failed to remove stale npm generation", { dir, name, cause })),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("failed to remove stale npm generation", { dir, name, cause }),
+            ),
           )
         },
         { concurrency: "unbounded", discard: true },
@@ -422,6 +446,7 @@ const layer = Layer.effect(
     })
 
     const check = Effect.fn("Npm.check")(function* (pkg: string) {
+      if (manualUpdates) return false
       const target = yield* Effect.promise(() => parse(pkg))
       const root = directory(pkg, target)
       if (!target)
@@ -469,6 +494,7 @@ const layer = Layer.effect(
     }, Effect.scoped)
 
     const follows = Effect.fn("Npm.follows")(function* (pkg: string) {
+      if (manualUpdates) return false
       const target = yield* Effect.promise(() => parse(pkg))
       if (target?.type !== "git" || !target.ref) return target?.follows ?? false
       const root = directory(pkg, target)
@@ -519,7 +545,9 @@ const layer = Layer.effect(
         if (files.length === 1) return Option.some(path.join(binDir, files[0]))
 
         const packageName = target?.name ?? pkg
-        const pkgJson = yield* afs.readJson(path.join(dir, "node_modules", packageName, "package.json")).pipe(Effect.option)
+        const pkgJson = yield* afs
+          .readJson(path.join(dir, "node_modules", packageName, "package.json"))
+          .pipe(Effect.option)
 
         if (Option.isSome(pkgJson)) {
           const parsed = pkgJson.value as { bin?: string | Record<string, string> }
@@ -538,6 +566,10 @@ const layer = Layer.effect(
 
       return Option.getOrUndefined(
         yield* Effect.gen(function* () {
+          if (manualUpdates) {
+            const installed = yield* add(pkg)
+            return yield* pick(path.resolve(installed.directory, ...installed.name.split("/").map(() => ".."), ".."))
+          }
           const generation = yield* current(root)
           const selected = generation ? yield* pick(generation) : Option.none<string>()
           if (Option.isSome(selected)) return selected

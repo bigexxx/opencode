@@ -7,6 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::Duration;
 
+/// This release policy is fixed before any window or plugin starts.
+pub fn manual_updates() -> bool {
+    option_env!("OPENCODE_MANUAL_UPDATES_ONLY") == Some("1")
+}
+
 /// How long a sidecar download may send no bytes before the connection counts as gone silent.
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(25);
 /// Longest wall-clock time one HTTP connection may carry a sidecar archive body.

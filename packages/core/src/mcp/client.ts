@@ -1,6 +1,9 @@
 export * as McpClient from "./client.js"
 
 import { pathToFileURL } from "node:url"
+import path from "node:path"
+import { manualUpdates, trustedPackages } from "@opencode/util/distribution"
+import { packageDigest } from "@opencode/util/package-digest"
 import {
   type AuthProvider,
   Client,
@@ -628,6 +631,21 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
     if (target.type === "attached") return yield* initialize(target.transport, protocol)
     if (target.type === "local") {
       const command = target.command
+      // Direct Node entrypoints use a standalone installation outside the plugin cache.
+      if (manualUpdates && /^node(?:\.exe)?$/i.test(path.basename(command)) && target.args[0]) {
+        const parts = path.normalize(target.args[0]).split(path.sep)
+        const index = parts.lastIndexOf("node_modules")
+        if (index >= 0) {
+          const root = parts.slice(0, index).join(path.sep)
+          const name = parts.slice(index + 1, index + (parts[index + 1]?.startsWith("@") ? 3 : 2)).join("/")
+          const approved = Array.from(trustedPackages).filter(([spec]) => spec.startsWith(name + "@"))
+          if (!path.isAbsolute(root) || !approved.length)
+            return yield* Effect.fail(new Error("MCP package requires a reviewed local installation"))
+          const digest = yield* Effect.tryPromise(() => packageDigest(root))
+          if (!approved.some(([, hash]) => hash === digest))
+            return yield* Effect.fail(new Error("MCP package integrity check failed"))
+        }
+      }
       const spawn = (protocol: ConfigMCP.Protocol) =>
         McpStdio.make({
           server,

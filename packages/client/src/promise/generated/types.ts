@@ -2,6 +2,7 @@ export type JsonValue = null | boolean | number | string | Array<JsonValue> | { 
 
 export type ServerInfo = {
   version: string
+  experimental?: { build?: string | undefined } | undefined
   pid: number
   hostname?: string | undefined
   urls: Array<string>

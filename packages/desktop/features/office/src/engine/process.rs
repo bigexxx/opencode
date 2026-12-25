@@ -53,6 +53,13 @@ impl Drop for SpawnGuard {
 
 impl Sidecar {
     pub(crate) fn spawn(bin: &Path, events: Sender<SidecarEvent>) -> Result<Self, Fault> {
+        #[cfg(target_os = "macos")]
+        if net_trust::sidecar::manual_updates() {
+            let bundle = bin.ancestors().nth(3).ok_or_else(|| Fault::Launch("Missing Office bundle".into()))?;
+            let trust = super::source::Trust::parse(super::source::TRUST)
+                .ok_or(Fault::Untrusted(super::installer::Distrust::Rule))?;
+            super::trust::verify_bundle(&trust, bundle)?;
+        }
         let mut cmd = Command::new(bin);
         cmd.arg("--stdio").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 

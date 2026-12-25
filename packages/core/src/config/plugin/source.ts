@@ -4,6 +4,7 @@ import { Directory, Document, type Entry } from "@opencode/schema/config"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { FSUtil } from "@opencode/util/fs-util"
 import { containsDirectory, sameDirectory } from "@opencode/util/path"
+import { manualUpdates } from "@opencode/util/distribution"
 import { Host } from "@opencode/plugin/host"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Option, PubSub, Scope, Stream } from "effect"
@@ -76,7 +77,12 @@ export const layer = Layer.effect(
 
     return Service.of({
       operations: Effect.fn("ConfigPluginSource.operations")(function* () {
-        const entries = yield* config.entries()
+        const all = yield* config.entries()
+        const entries = manualUpdates
+          ? all.filter(
+              (entry) => entry.type === "document" && entry.path && path.dirname(entry.path) === config.globalDirectory,
+            )
+          : all
         const operations = yield* scan(fs, location, entries)
         yield* watchConfiguredSources(entries, operations)
         return operations

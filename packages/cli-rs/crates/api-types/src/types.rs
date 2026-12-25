@@ -6,6 +6,12 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ServerInfoExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ServerInfoPaths {
     pub tmp: String,
 }
@@ -19,6 +25,8 @@ pub struct ServerInfoCapabilities {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ServerInfo {
     pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<ServerInfoExperimental>,
     pub pid: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
