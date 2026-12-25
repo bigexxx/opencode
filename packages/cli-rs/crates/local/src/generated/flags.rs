@@ -10,9 +10,7 @@ pub const FLAGS: &[&str] = &[
     "model_promotions",
     "model_speeds",
     "full_codemode",
-    "subagent_join",
     "codemode_repl",
-    "codemode_shell_timeout",
     "codemode_agents",
     "machines",
     "claude_subscription_usage",
@@ -25,7 +23,6 @@ pub const FLAGS: &[&str] = &[
     "browser_stream_tunnel",
     "rich_media",
     "mcp_apps",
-    "no_project",
     "sidebar_multi_select",
 ];
 

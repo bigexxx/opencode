@@ -259,6 +259,8 @@ describe("generate_image", () => {
           model.settings = { baseURL: "https://chatgpt.com/backend-api/codex" }
         })
       const { run, notice } = yield* setup()
+      // A project preference cannot authorize billing a second account.
+      yield* configure({ model: configuredModel("openai", "gpt-image-2.6-flare") })
       fixture.failure = new Generate.ProviderRequestError({
         providerID: "openai",
         reason: "rate_limit",

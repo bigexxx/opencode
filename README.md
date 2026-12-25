@@ -49,7 +49,7 @@ This is an independently maintained fork of [OpenCode](https://github.com/anomal
 
 #### Sessions and Desktop
 
-- **Search across conversations.** Desktop uses the server to rank matching titles and messages, including subagent conversations. To search one project, open its menu on Home and choose **View session history…**. Select a snippet to jump to the matching message. Enable `experimental.sqlite_fts` on the server to index message text.
+- **Search across conversations.** Search the current server from Home or use the search palette to include other connected servers. To search one project, open its menu on Home and choose **View session history…**. Desktop groups matching titles and messages by root session, including subagent conversations. Click a snippet or press Enter on the selected result to jump to the message. Enable `experimental.sqlite_fts` on the server to index message text.
 - **Preview a rewind.** Choose messages only or messages and files. Desktop shows a collapsible line-by-line diff for the selected option before you confirm. If an earlier file rewind is still pending, the preview shows which files undoing it would change. You can retry a failed preview.
 - **Read the timeline.** Each delivered prompt and reply shows local time, including consecutive prompts and image-only messages. Hover for the date and seconds. Tool cards describe the action and its status, with technical details you can expand.
 - **View files and images.** File previews show a selectable, wrapping workspace-relative path. Image thumbnails fit the whole picture. Open an image at actual size or fit it to the window. For path-only attachments, Desktop reads the current file through the connected server.
@@ -63,7 +63,7 @@ This is an independently maintained fork of [OpenCode](https://github.com/anomal
 - **Quick replies.** Clients can set `metadata.experimental.quickReplies: true` on a prompt to let the model suggest up to three follow-ups with `quick_replies`. The setting stays active through context compaction. The agent finishes without waiting. Tapping a suggestion sends its `prompt` or, if omitted, its `label` as a regular chat message.
 - **[Dictation](./docs/ios-server-dictation.md).** On macOS, Desktop shows a recording timer and audio levels. Desktop and Relay can send audio through the connected server to OpenAI using the server's API key. `experimental.dictation` supports multiple languages, a custom vocabulary and optional hints from recent session messages.
 - **Browser control.** While a paired client controls a Desktop tab, the agent pauses browser actions in that session. Setting a User-Agent per tab requires this fork's browser engine (revision `76001`). Desktop also accepts upstream engine `76` for standard browsing.
-- **Image generation.** `generate_image` prefers GPT Image 2 through a Codex subscription when available. Explicitly selecting GPT Image 2.6 Flare or Sunburst uses the paid OpenAI API with a separate key. You can set the size, quality, output format, animation settings and edit mask.
+- **Image generation.** Automatic model selection in `generate_image` prefers GPT Image 2 through a Codex subscription. With Codex connected, using a separate paid OpenAI key requires an explicit `model` in the call, such as `openai/gpt-image-2.6-flare` or `openai/gpt-image-2.6-sunburst`. A configured default alone won't charge that key. You can set the size, quality, output format, animation settings and edit mask.
 
 #### Terminal and local builds
 

@@ -7,7 +7,7 @@ import type { Document, Entry } from "@opencode/schema/config"
 import { ImageAspect } from "@opencode/schema/generate"
 import { Identifier } from "@opencode/schema/identifier"
 import { Global } from "@opencode/util/global"
-import { Duration, Effect, Result, Schema, Scope, Stream } from "effect"
+import { Duration, Effect, Result, Schema, Scope } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { toolFailure } from "../runtime.js"
 import { Config } from "../../config.js"
@@ -21,11 +21,11 @@ import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
 import { OpenAIImages } from "../../plugin/provider/openai-images.js"
 import { Session } from "../../session.js"
-import { BackgroundResult } from "../../session/background-result.js"
 import { SessionMessage } from "../../session/message.js"
 import { SessionSchema } from "../../session/schema.js"
 import { VideoGeneration } from "../../video-generation.js"
 import { collectBoundedResponseBody } from "../http-body.js"
+import { MediaModel } from "./media-model.js"
 
 export const name = "generate_image"
 export const MAX_INPUT_BYTES = 20 * 1024 * 1024
@@ -34,7 +34,7 @@ const GENERATE_TIMEOUT = Duration.minutes(30)
 
 /** The completion notice for a background image job, tagged with its job ID like `<background-result kind="shell" id=…>` notices. */
 export function notice(input: { id: string; state: string; body: string }) {
-  return BackgroundResult.render(`kind="image" id="${input.id}" state="${input.state}"`, input.body)
+  return MediaModel.notice("image", input)
 }
 const INPUT_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"]
 const EXTENSIONS: Record<string, string> = {
@@ -119,64 +119,19 @@ export const Plugin = {
       images: boolean,
     ) {
       const available = yield* models.available(["image"])
-      if (!input) {
+      // A configured preference must not silently select the secondary billing account.
+      const eligible = input ? available : available.filter((model) => !OpenAIImages.usesSecondaryKey(model))
+      return yield* MediaModel.resolveModel(input, eligible, {
+        kind: "image",
+        defaultModel,
+        images,
         // A configured default is a preference: when it can't serve this call, pick automatically and say so.
-        const configured = configuredModel(yield* config.entries())
-        const preferred = configured
-          ? available.find((model) => model.providerID === configured.providerID && model.id === configured.model)
-          : undefined
-        const variantMissing =
-          configured?.variant !== undefined &&
-          preferred !== undefined &&
-          !preferred.variants.some((variant) => variant.id === configured.variant)
-        if (preferred && !variantMissing && (!images || acceptsImages(preferred)))
-          return { model: preferred, variant: configured?.variant }
-        const providerID = (yield* ctx.session.get({ sessionID })).model?.providerID
-        const model = defaultModel(available, { providerID, images })
-        if (!model)
-          return yield* new ToolFailure({
-            message: images
-              ? "None of the available image models accept input images."
-              : "No image model is available.",
-          })
-        if (!configured) return { model }
-        const ref = `${configured.providerID}/${configured.model}${configured.variant ? `#${configured.variant}` : ""}`
-        const reason = !preferred
-          ? "isn't available"
-          : variantMissing
-            ? `has no variant "${configured.variant}"`
-            : "doesn't accept input images"
-        return { model, note: ` ${ref} ${reason}; used ${model.providerID}/${model.id}.` }
-      }
-      const ref = yield* Effect.try({
-        try: () => Model.Ref.parse(input),
-        catch: () =>
-          new ToolFailure({
-            message: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
-          }),
+        fallbackNote: true,
+        configured: config
+          .entries()
+          .pipe(Effect.map((entries) => MediaModel.configuredModel(imageGenerate(entries)))),
+        providerID: ctx.session.get({ sessionID }).pipe(Effect.map((session) => session.model?.providerID)),
       })
-      const model = available.find((model) => model.providerID === ref.providerID && model.id === ref.id)
-      if (model === undefined)
-        return yield* new ToolFailure({
-          message: `Model "${ref.providerID}/${ref.id}" is not an available image model. Use the models tool with type: "image" to see what is available.`,
-        })
-      if (ref.variant !== undefined && !model.variants.some((variant) => variant.id === ref.variant))
-        return yield* new ToolFailure({
-          message:
-            model.variants.length === 0
-              ? `Model "${ref.providerID}/${ref.id}" has no variants. Omit the variant.`
-              : `Variant "${ref.variant}" is not available for "${ref.providerID}/${ref.id}". Available: ${model.variants.map((variant) => variant.id).join(", ")}.`,
-        })
-      if (images && !acceptsImages(model)) {
-        const capable = available.filter(acceptsImages).slice(0, 3)
-        return yield* new ToolFailure({
-          message:
-            capable.length === 0
-              ? `Model "${ref.providerID}/${ref.id}" does not accept input images, and no available image model does.`
-              : `Model "${ref.providerID}/${ref.id}" does not accept input images. Image models that do: ${capable.map((model) => `${model.providerID}/${model.id}`).join(", ")}.`,
-        })
-      }
-      return { model, variant: ref.variant }
     })
 
     const readImage = Effect.fn("ImageGenerateTool.readImage")(function* (
@@ -185,7 +140,7 @@ export const Plugin = {
     ) {
       const loaded = /^https?:\/\//i.test(source)
         ? yield* Effect.gen(function* () {
-            // Downloads follow the same rule as the webfetch tool, so denying web access also covers image URLs.
+            // Downloads follow the webfetch permission rule, so denying web access also covers image URLs.
             yield* permission.assert({
               action: "webfetch",
               resources: [source],
@@ -267,23 +222,11 @@ export const Plugin = {
     // Registered only while an image model is available, re-evaluated whenever the catalog changes.
     // Subscribing before the first read keeps a change in between from being missed.
     const wanted = models.available(["image"]).pipe(Effect.map((available) => available.length > 0))
-    let enabled = false
-    const refresh = wanted.pipe(
-      Effect.flatMap((next) => {
-        if (next === enabled) return Effect.void
-        enabled = next
-        return ctx.tool.reload()
-      }),
-    )
-    yield* ctx.event.subscribe({ types: ["model.updated"] }).pipe(
-      Stream.runForEach(() => refresh),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-    enabled = yield* wanted
+    const enabled = yield* MediaModel.observeAvailability(ctx, wanted)
 
     yield* ctx.tool
       .transform((editor) => {
-        if (!enabled || imageGenerate(loaded.entries) === false) return
+        if (!enabled() || imageGenerate(loaded.entries) === false) return
         editor.add({
           name,
           options: { codemode: { pinned: true } },
@@ -334,12 +277,15 @@ export const Plugin = {
               })
               if (target && stemProbe) {
                 yield* access.authorizeExternal([target, stemProbe], context)
-                yield* permission.assert({
-                  action: "edit",
-                  resources: [target.resource],
-                  save: [FileAccess.always(target)],
-                  ...Permission.invocation(context),
-                })
+                yield* permission.assert(
+                  {
+                    action: "edit",
+                    resources: [target.resource],
+                    save: [FileAccess.always(target)],
+                    ...Permission.invocation(context),
+                  },
+                  { aliases: FileAccess.aliases([target]) },
+                )
               }
               const images = input.images
                 ? yield* Effect.forEach(input.images, (image) => readImage(image, context))
@@ -414,9 +360,10 @@ export const Plugin = {
                           resources: [actual.resource],
                           ...Permission.invocation(context),
                         }
+                        const aliasOptions = { aliases: FileAccess.aliases([actual]) }
                         yield* replaces
-                          ? permission.assert({ ...request, save: [FileAccess.always(actual)] })
-                          : permission.assertNotDenied(request)
+                          ? permission.assert({ ...request, save: [FileAccess.always(actual)] }, aliasOptions)
+                          : permission.assertNotDenied(request, aliasOptions)
                         return actual.absolute
                       })
                     : file
@@ -489,7 +436,7 @@ export function defaultModel(
   input: { readonly providerID?: string; readonly images: boolean },
 ) {
   const candidates = available.filter(
-    (model) => (!input.images || acceptsImages(model)) && !OpenAIImages.usesSecondaryKey(model),
+    (model) => (!input.images || MediaModel.acceptsImages(model)) && !OpenAIImages.usesSecondaryKey(model),
   )
   return (
     candidates.find((model) => OpenAIImages.codex(model) && model.id === OpenAIImages.subscription) ??
@@ -503,13 +450,4 @@ function imageGenerate(entries: readonly Entry[]) {
   return entries.findLast(
     (entry): entry is Document => entry.type === "document" && entry.info.experimental?.image_generate !== undefined,
   )?.info.experimental?.image_generate
-}
-
-function configuredModel(entries: readonly Entry[]) {
-  const value = imageGenerate(entries)
-  return typeof value === "object" ? value.model : undefined
-}
-
-function acceptsImages(model: Model.Info) {
-  return model.capabilities.input.some((item) => item.startsWith("image"))
 }

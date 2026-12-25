@@ -11,6 +11,7 @@ import {
   type StreamOptions,
   SystemPart,
   TextPart,
+  type Usage,
   type VideoAspectRatio,
   type VideoModel,
   type VideoStatus,
@@ -348,13 +349,9 @@ export const layer = Layer.effect(
           Effect.mapError((error) => providerError(input.model, error)),
         ),
       )
-      const usage = response.usage
       return {
         images: outputs,
-        ...(usage?.inputTokens === undefined && usage?.outputTokens === undefined
-          ? {}
-          : { tokens: { input: usage.inputTokens, output: usage.outputTokens } }),
-        ...(response.native ? { native: plainJson(response.native) } : {}),
+        ...textResult(response.usage, response.native, false),
         ...(response.warnings?.length ? { warnings: response.warnings } : {}),
       } satisfies ImageResult
     })
@@ -380,14 +377,9 @@ export const layer = Layer.effect(
           ModelRetry.retryOneShot,
           Effect.mapError((error) => providerError(input.model, error)),
         )
-      const usage = response.usage
       return {
         answers: response.answers,
-        ...(usage?.cost?.source === "provider" ? { cost: Money.USD.make(usage.cost.usd) } : {}),
-        ...(usage?.inputTokens === undefined && usage?.outputTokens === undefined
-          ? {}
-          : { tokens: { input: usage.inputTokens, output: usage.outputTokens } }),
-        ...(response.native ? { native: plainJson(response.native) } : {}),
+        ...textResult(response.usage, response.native),
       } satisfies DecisionResult
     })
 
@@ -479,13 +471,9 @@ export const layer = Layer.effect(
           message: `${input.model.providerID}/${input.model.id} withheld its response (${raw})`,
         })
       }
-      const usage = response.usage
       return {
         text: Message.text(response.message),
-        ...(usage?.cost?.source === "provider" ? { cost: Money.USD.make(usage.cost.usd) } : {}),
-        ...(usage?.inputTokens === undefined && usage?.outputTokens === undefined
-          ? {}
-          : { tokens: { input: usage.inputTokens, output: usage.outputTokens } }),
+        ...textResult(response.usage),
       } satisfies TranscriptionResult
     })
 
@@ -539,7 +527,6 @@ export const layer = Layer.effect(
           timestamps: input.timestamps,
         }),
       ).pipe(Effect.mapError((error) => providerError(input.model, error)))
-      const usage = response.usage
       return {
         text: response.text,
         ...(response.language === undefined ? {} : { language: response.language }),
@@ -551,11 +538,7 @@ export const layer = Layer.effect(
         ...(input.timestamps === undefined || response.words === undefined
           ? {}
           : { words: response.words.map(timing) }),
-        ...(usage?.cost?.source === "provider" ? { cost: Money.USD.make(usage.cost.usd) } : {}),
-        ...(usage?.inputTokens === undefined && usage?.outputTokens === undefined
-          ? {}
-          : { tokens: { input: usage.inputTokens, output: usage.outputTokens } }),
-        ...(response.native ? { native: plainJson(response.native) } : {}),
+        ...textResult(response.usage, response.native),
       } satisfies TranscriptionResult
     })
 
@@ -652,9 +635,12 @@ export const layer = Layer.effect(
             video(model, (resolved) =>
               ai.video.status(resolved, id).pipe(
                 // A read the provider refuses fails the same way on the next poll; a timed-out one may not.
-                Effect.catchIf(
-                  (error) => !error.isRetryable && error.reason._tag !== "Timeout",
-                  (error) => Effect.succeed<VideoStatus>({ status: "failed", error }),
+                Effect.catchReason(
+                  "AI.Error",
+                  "Timeout",
+                  (_, error) => Effect.fail(error),
+                  (_, error) =>
+                    error.isRetryable ? Effect.fail(error) : Effect.succeed<VideoStatus>({ status: "failed", error }),
                 ),
               ),
             ),
@@ -665,6 +651,16 @@ export const layer = Layer.effect(
     })
   }),
 )
+
+function textResult(usage: Usage | undefined, native?: Record<string, unknown>, includeCost = true) {
+  return {
+    ...(includeCost && usage?.cost?.source === "provider" ? { cost: Money.USD.make(usage.cost.usd) } : {}),
+    ...(usage?.inputTokens === undefined && usage?.outputTokens === undefined
+      ? {}
+      : { tokens: { input: usage.inputTokens, output: usage.outputTokens } }),
+    ...(native ? { native: plainJson(native) } : {}),
+  }
+}
 
 // Provider metadata may hold undefined fields, which the JSON response schema rejects.
 function plainJson(value: Record<string, unknown>): Record<string, unknown> {
