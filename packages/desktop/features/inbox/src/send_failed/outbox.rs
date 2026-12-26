@@ -454,7 +454,8 @@ fn enqueue_prompt_as(host: &mut dyn SendFailedHost, mut sent: Sent, write: Write
     persist_ids(host, bumped);
     persist_ids(host, updated_after);
     // Words that leave the composer leave its saved draft in the same transaction as their row.
-    if host.is_session_here(&sent.session)
+    if sent.owns_draft()
+        && host.is_session_here(&sent.session)
         && !host.composer().text.is_empty()
         && Entry::of(host.composer()) == sent.draft
         && !host.unsent().store.is_memory()

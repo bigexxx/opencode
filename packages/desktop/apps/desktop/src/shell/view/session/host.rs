@@ -730,4 +730,8 @@ impl session_view::TimelineHost for App {
     fn message_footer_version(&self) -> u64 {
         plugin_host::message_footer_version(self)
     }
+    fn timeline_footer(&self, p: &palette::Pal, t: &Transcript) -> Option<rune::El> {
+        let _paused = rune::tracked::Paused::new();
+        self.quick_reply_buttons(p, t)
+    }
 }

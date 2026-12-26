@@ -659,6 +659,9 @@ pub fn edited_admission(_session: &str, payload: &Value, prompt: &Prompt) -> Val
         }))
         .collect();
     let mut metadata = payload["metadata"].as_object().cloned().unwrap_or_else(Map::new);
+    if let Some(experimental) = metadata.entry("experimental").or_insert_with(|| json!({})).as_object_mut() {
+        experimental.insert("quickReplies".into(), true.into());
+    }
     // Presentation metadata reads only with a comments list; when the editor showed the notes as
     // text, the edit owns them and the comments go.
     metadata.insert("comments".into(), if notes.is_empty() { json!([]) } else { payload["metadata"]["comments"].clone() });

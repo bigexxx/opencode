@@ -340,6 +340,7 @@ fn queue_send(s: &mut App, sent: Sent, write: Write, admitted: bool, first: bool
     let (durable_base, persist_failed) = if let Some(base) = base {
         let here = matches!(Tracked::untracked(&s.route), Route::Session { server, id } if id.as_str() == sent.session.as_str() && same_peer_key(server, &origin.server));
         let clear_documents = if here
+            && sent.owns_draft()
             && !Tracked::untracked(&s.composer).text.is_empty()
             && Entry::of(Tracked::untracked(&s.composer)) == sent.draft
             && let Some(key) = SendFailedHost::active_draft_document(s)

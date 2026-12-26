@@ -606,6 +606,7 @@ pub(crate) mod fallback {
 
     fn restore_draft_with_context(s: &mut App, sent: Sent, context: Vec<ContextFile>) {
         s.composer_ext.attach.echoes.retain(|e| e.1 != sent.id);
+        if !sent.owns_draft() { return; }
         s.kernel.slots.get_mut(&crate::prompt_history::PROMPTS).remove(&sent.draft, false);
         if !composer_empty(s) { return; }
         let caret = sent.draft.text.len();
@@ -620,7 +621,7 @@ pub(crate) mod fallback {
 
     pub(crate) fn restore_draft_if_empty(s: &mut App, session: &str, sent: Sent, context: Vec<ContextFile>) -> bool {
         let here = matches!(Tracked::untracked(&s.route), Route::Session { server, id } if id == session && same_peer_key(server, s.checkout.active_untracked()));
-        if !here || !composer_empty(s) { return false; }
+        if !here || !sent.owns_draft() || !composer_empty(s) { return false; }
         restore_draft_with_context(s, sent, context);
         true
     }

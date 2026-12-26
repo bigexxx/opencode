@@ -552,6 +552,10 @@ pub trait TimelineHost: Sized + 'static {
     fn message_footer_version(&self) -> u64 {
         0
     }
+    /// Session actions that scroll with the end of the transcript, outside historical row caches.
+    fn timeline_footer(&self, _p: &palette::Pal, _t: &Transcript) -> Option<El> {
+        None
+    }
     /// Row key briefly pulse-highlighted on `session` after a programmatic timeline jump.
     fn timeline_highlighted_row(&self, _session: &str) -> Option<&str> {
         None

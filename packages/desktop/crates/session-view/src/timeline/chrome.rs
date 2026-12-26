@@ -671,7 +671,7 @@ pub(super) fn prepare_virtual_env(p: &Pal, prep: &TimelinePrep, h: &VirtualEnvHo
 }
 
 #[inline(never)]
-pub(super) fn configure_virtual_stack(stack: El, version: u64, native_assistive: bool) -> El {
+pub(super) fn configure_virtual_stack(stack: El, version: (u64, Option<usize>), native_assistive: bool) -> El {
     stack
         .virtual_rows_version(version)
         .virtual_rows_append_only()

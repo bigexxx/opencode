@@ -170,9 +170,8 @@ impl Prompt {
             }
             metadata.insert("model".into(), v);
         }
-        if !metadata.is_empty() {
-            body["metadata"] = Value::Object(metadata);
-        }
+        metadata.insert("experimental".into(), serde_json::json!({ "quickReplies": true }));
+        body["metadata"] = Value::Object(metadata);
         if let Some(d) = self.delivery {
             body["delivery"] = d.as_str().into();
         }
@@ -378,19 +377,15 @@ fn write_prompt_body(prompt: &Prompt, out: &mut Vec<u8>) -> serde_json::Result<(
         let variant = variant.as_str();
         ModelWire { provider_id: provider, model_id: id, variant: (!variant.is_empty() && variant != "default").then_some(variant) }
     });
-    if has_text_meta || agent.is_some() || model_wire.is_some() {
-        out.extend_from_slice(b",\"metadata\":{");
-        let mut sep = false;
-        if has_text_meta {
-            write_field(out, b"\"displayText\":", display.unwrap_or(text))?;
-            write_seq(out, b",\"comments\":[", comments, write_comment)?;
-            write_field(out, b",\"attachments\":", attachments)?;
-            sep = true;
-        }
-        if let Some(agent) = agent { if sep { out.push(b','); } write_field(out, b"\"agent\":", agent.as_str())?; sep = true; }
-        if let Some(m) = model_wire { if sep { out.push(b','); } write_field(out, b"\"model\":", &m)?; }
-        out.push(b'}');
+    out.extend_from_slice(br#","metadata":{"experimental":{"quickReplies":true}"#);
+    if has_text_meta {
+        write_field(out, b",\"displayText\":", display.unwrap_or(text))?;
+        write_seq(out, b",\"comments\":[", comments, write_comment)?;
+        write_field(out, b",\"attachments\":", attachments)?;
     }
+    if let Some(agent) = agent { write_field(out, b",\"agent\":", agent.as_str())?; }
+    if let Some(m) = model_wire { write_field(out, b",\"model\":", &m)?; }
+    out.push(b'}');
     if let Some(d) = *delivery { write_field(out, b",\"delivery\":", d.as_str())?; }
     out.push(b'}');
     Ok(())

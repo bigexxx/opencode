@@ -228,7 +228,7 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
                                 device_scale,
                                 shown_extras,
                                 (has_pills, timeline_pose),
-                                (loading, opening_err),
+                                (loading, opening_err, location_missing),
                                 session_chrome_id,
                                 children_stamp,
                                 (catalog_stamp, mention_found_stamp),

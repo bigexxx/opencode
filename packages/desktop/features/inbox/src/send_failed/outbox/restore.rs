@@ -14,6 +14,7 @@ fn composer_empty(host: &dyn SendFailedHost) -> bool {
 /// Puts a prompt that never went back in the composer, when that's empty.
 pub fn restore_draft(host: &mut dyn SendFailedHost, sent: Sent) {
     host.retain_echoes_without(&sent.id);
+    if !sent.owns_draft() { return; }
     host.remove_prompt_history(&sent.draft);
     if composer_empty(host) {
         let caret = sent.draft.text.len();
@@ -33,7 +34,7 @@ pub fn restore_draft(host: &mut dyn SendFailedHost, sent: Sent) {
 }
 
 pub(crate) fn restore_rejection(host: &mut dyn SendFailedHost, id: &str) {
-    let Some(s) = host.unsent().get(id).cloned() else { return };
+    let Some(s) = host.unsent().get(id).filter(|s| s.owns_draft()).cloned() else { return };
     if !host.is_session_here(&s.session) {
         // Its session's draft takes it back whole, files and quotes too, when that's empty.
         host.remove_prompt_history(&s.draft);

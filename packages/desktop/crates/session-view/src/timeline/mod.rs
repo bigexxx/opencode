@@ -285,6 +285,7 @@ pub(crate) fn turn_heading_words((turn, turns): (usize, usize), more: bool) -> S
 /// composer gap. The run's turn's tail (`tail::turn_tail`) holds the Working lane, and
 /// activity pills float inside the rest so they never push rows above or double-count the lane.
 const TAIL: f32 = 92.0;
+const FOOTER_KEY: &str = "timeline-footer";
 /// Viewport multiplier kept mounted either side of the timeline's virtual window.
 /// Paired with a `0.25` vp refill edge, `0.75` vp per side doubles uninterrupted `PoseOnly`
 /// scroll travel (`0.25` -> `0.50` vp) while keeping per-refill Markdown shaping tightly bounded.
@@ -344,6 +345,7 @@ mod timeline_ops {
         fn session_title(&self, id: &str) -> Option<String>;
         fn is_running(&self, id: &str) -> bool;
         fn latest_copy(&self, t: &Transcript) -> Option<usize>;
+        fn timeline_footer(&self, p: &Pal, t: &Transcript) -> Option<El>;
         fn timeline_tiles(&self) -> bool;
         fn has_running_subagent(&self, session: &str) -> bool;
         fn drawn_running_subagent(&self, session: &str, wake: bool) -> Option<bool>;
@@ -367,7 +369,7 @@ mod timeline_ops {
         fn estimate(&self, t: &Transcript, r: &RowSpec, env: &TimelineVirtualEnv, col_w: f32, sr: Option<&str>) -> Option<f32>;
         fn attach_selection(&self, el: El, scroll_key: Rc<str>) -> El;
         fn attach_visible_rows(&self, el: El, id: Rc<str>, marks: Rc<Marks>, specs: Rc<Projection>) -> El;
-        fn attach_virtual_rows(&self, el: El, n: usize, env: Rc<TimelineVirtualEnv>) -> El;
+        fn attach_virtual_rows(&self, el: El, n: usize, env: Rc<TimelineVirtualEnv>, footer: Option<El>) -> El;
         fn attach_virtual_heights(&self, el: El, env: Rc<TimelineVirtualEnv>) -> El;
         fn attach_virtual_estimates(&self, el: El, env: Rc<TimelineVirtualEnv>) -> El;
         fn attach_copy(&self, btn: El, session: Rc<str>) -> El;
@@ -392,6 +394,7 @@ mod timeline_ops {
         fn session_title(&self, id: &str) -> Option<String> { <S as TimelineHost>::session_title(self, id) }
         fn is_running(&self, id: &str) -> bool { <S as TimelineHost>::run_state(self, id).is_running() }
         fn latest_copy(&self, t: &Transcript) -> Option<usize> { parts::latest_copy_message(self, t) }
+        fn timeline_footer(&self, p: &Pal, t: &Transcript) -> Option<El> { <S as TimelineHost>::timeline_footer(self, p, t) }
         fn timeline_tiles(&self) -> bool { <S as TimelineHost>::timeline_tiles(self) }
         fn has_running_subagent(&self, session: &str) -> bool { <S as TimelineHost>::has_running_subagent(self, session) }
         fn drawn_running_subagent(&self, session: &str, wake: bool) -> Option<bool> { <S as TimelineHost>::drawn_running_subagent(self, session, wake) }
@@ -428,13 +431,17 @@ mod timeline_ops {
         fn attach_visible_rows(&self, el: El, id: Rc<str>, marks: Rc<Marks>, specs: Rc<Projection>) -> El {
             el.on_visible_rows(move |s: &mut S, shown| handle_visible_rows(s, &id, &marks, &specs, shown))
         }
-        fn attach_virtual_rows(&self, el: El, n: usize, env: Rc<TimelineVirtualEnv>) -> El {
+        fn attach_virtual_rows(&self, el: El, n: usize, env: Rc<TimelineVirtualEnv>, footer: Option<El>) -> El {
             let env_key = Rc::clone(&env);
+            let footer = footer.map(Box::new);
             el.virtual_rows_key_with(
-                n,
+                n + usize::from(footer.is_some()),
                 80.0,
-                move |_: &S, i, emit| emit(env_key.specs.get(i).map_or("", |r| r.key.as_str())),
-                move |s: &S, i| build_virtual_slot_ops(s, &env, i),
+                move |_: &S, i, emit| emit(env_key.specs.get(i).map_or(super::FOOTER_KEY, |r| r.key.as_str())),
+                move |s: &S, i| {
+                    if i == n && let Some(row) = footer.as_deref() { return row.clone(); }
+                    build_virtual_slot_ops(s, &env, i)
+                },
             )
         }
         fn attach_virtual_heights(&self, el: El, env: Rc<TimelineVirtualEnv>) -> El {
@@ -560,11 +567,15 @@ fn timeline_inner_ops(
             .growth(prep.growth_spec),
     );
     let latest_copy = t.and_then(|t| s.latest_copy(t));
+    // The growth stack must be the last child of the viewport. Put session
+    // actions in its own final slot so they follow the measured rows as they grow.
+    let footer = t.and_then(|t| s.timeline_footer(p, t))
+        .map(|row| row.key(FOOTER_KEY).w_full().max_w(crate::style::content_w()));
     if prep.eager && let Some(t) = t {
         stack = s.attach_visible_rows(stack, Rc::clone(&prep.session_id), Rc::clone(&prep.marks), Rc::clone(&prep.specs));
         stack = chrome::append_eager_rows(stack, &prep.marks, &prep.specs, &|r| {
             s.build_eager_row(r, p, t, &prep.specs, (prep.word_fade, latest_copy))
-        });
+        }).children(footer);
     } else if t.is_some() {
         let vp = chrome::prepare_virtual_env(
             p, &prep,
@@ -578,9 +589,11 @@ fn timeline_inner_ops(
             },
         );
         let vis = s.attach_visible_rows(stack, Rc::clone(&vp.env.id), Rc::clone(&vp.env.marks), Rc::clone(&vp.env.specs));
+        // Appending messages replaces the old footer key instead of extending its prefix.
+        let version = (vp.version, footer.as_ref().map(|_| vp.n));
         stack = chrome::configure_virtual_stack(
-            s.attach_virtual_rows(vis, vp.n, Rc::clone(&vp.env)),
-            vp.version,
+            s.attach_virtual_rows(vis, vp.n, Rc::clone(&vp.env), footer),
+            version,
             prep.native_assistive,
         );
         if vp.has_stable {

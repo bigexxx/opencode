@@ -406,6 +406,9 @@ impl Log {
 }
 
 impl Sent {
+    /// Quick replies have a retryable outbox row but never take ownership of the editor draft.
+    pub fn owns_draft(&self) -> bool { !opencode_kit::model::QuickReply::is_reply_id(&self.id) }
+
     pub fn new(session: &str, id: &str, draft: Entry, files: Vec<Attachment>, paths: Vec<PathAttachment>, inbox: bool) -> Self {
         Sent {
             session: session.into(),

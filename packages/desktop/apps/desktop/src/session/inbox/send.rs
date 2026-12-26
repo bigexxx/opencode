@@ -5,6 +5,8 @@ use rune::{TextEdit, Tx};
 use crate::pickers::PickerHost as _;
 use crate::{App, Route, Source, attachments};
 
+mod quick_reply;
+
 /// How the user asked to submit the composer (`editor.tsx:388-394`, `#63109`, `#63111`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SubmitMode {
@@ -319,14 +321,7 @@ impl App {
                     }
                 }
             }
-            let resolved = self.picked_choice().1.unwrap_or_else(|| self.selection().model);
-            let loaded = self.composer_ext.pickers.models_loaded();
-            if resolved.id.is_empty() || (loaded && !self.composer_ext.pickers.is_model_available(&resolved)) {
-                crate::status_toast::say(
-                    self,
-                    opencode_i18n::t!("prompt.toast.modelAgentRequired.title"),
-                    opencode_i18n::t!("prompt.toast.modelAgentRequired.description"),
-                );
+            if !self.require_prompt_model() {
                 return;
             }
         }
@@ -553,56 +548,10 @@ impl App {
                     self.start(&id, tx);
                 }
                 self.commit_staged_revert(&id);
-                let selection = self.selection();
-                let send_no = {
-                    let slot = self.kernel.slots.get_mut(&crate::app::FIXTURE_SENDS);
-                    *slot += 1;
-                    *slot
-                };
-                let reply = format!("msg_zzzzreply{send_no:04}");
-                let at = *self.clock;
-                self.serve_choice(&id, &prompt, at);
-                for e in self.fixture_run.fixture["reply"].as_array().cloned().unwrap_or_default() {
-                    let mut d = e["data"].clone();
-                    d["sessionID"] = id.clone().into();
-                    d["assistantMessageID"] = reply.clone().into();
-                    if let Some(call) = d["id"].as_str() {
-                        d["id"] = format!("{call}-{send_no:04}").into();
-                    }
-                    if e["type"] == "session.step.started" {
-                        d["agent"] = selection.agent.clone().into();
-                        d["model"] = serde_json::json!({"id": selection.model.id, "providerID": selection.model.provider, "variant": selection.model.variant});
-                    }
-                    self.schedule(at + e["t"].as_f64().unwrap_or(0.0), e["type"].as_str().unwrap_or(""), d);
-                }
-                let sent = format!("msg_zzzzsent{send_no:04}");
-                // A server admits every prompt to its inbox as a steer, then delivers it once
-                // the run takes it up, as a live one does.
-                let item = serde_json::json!({ "type": "user", "delivery": "steer", "payload": { "text": text, "metadata": { "displayText": wire.display } } });
-                self.schedule(at + 0.05, "session.inbox.enqueued", serde_json::json!({ "sessionID": id, "inboxID": sent, "item": item }));
-                self.schedule(at + 0.7, "session.inbox.delivered", serde_json::json!({ "sessionID": id, "inboxID": sent }));
-                self.wake_at_playback();
-                sent
+                self.fixture_prompt(&id, &prompt)
             }
         };
         crate::plugin_host::composer_submitted(self, sub_sid.or_else(|| Some(id.clone())), sub_dir, sub_mode);
-        // A prompt sent while a stop settles runs next, so its Working shows; keep a held stop
-        // intact so cancelling an earlier in-flight prompt is not discarded before it lands.
-        let holding = rune::Tracked::untracked(&self.stops).is_holding(&id);
-        if matches!(*self.source, Source::Live { .. })
-            && self.fixture_run.stage.is_none()
-            && !starting
-            && !local.is_empty()
-            && !holding
-            && !rune::Tracked::untracked(&self.queue.starts).has(&id)
-            && !rune::Tracked::untracked(&self.running).contains(&id)
-            && !self.inbox_busy(&id)
-        {
-            self.stops.record_idle_send(&id, &local);
-        }
-        if !holding {
-            self.stops.forget(&id);
-        }
         opencode_kit::model::set_user_files(&local, std::mem::take(&mut self.composer_ext.attach.files));
         opencode_kit::mention::set_user_path_attachments(&local, refs);
         self.echo_wire_mentions(&local, wire.marks);
@@ -610,16 +559,7 @@ impl App {
         self.kernel.slots.get_mut(&crate::quote::QUOTE).take();
         // Like the TUI, sent comments go with the prompt (`submit.ts:413-417`).
         self.clear_line_comments(&id);
-        {
-            let t = self.transcripts.entry(id.clone()).or_insert_with(|| Transcript::new(id.clone(), vec![]));
-            // As the server's copy will read, so a session mention's badge stays put when it lands.
-            t.messages.push(Message::User { id: local.clone(), text: wire.text.into() });
-        }
-        if stay_in_place {
-            session_view::composer::land_in_place(self, &id, &local, &from, tx);
-        } else {
-            session_view::composer::land(self, &id, &local, &from, tx);
-        }
+        self.echo_idle(&id, Message::User { id: local, text: wire.text.into() }, starting, stay_in_place, &from, tx);
         if starting && !session_view::TimelineHost::smooth_timeline(self) {
             tx.settle();
         }
@@ -633,6 +573,81 @@ impl App {
         }
         crate::plugin_host::services::composer_state::on_composer_edit(self);
         rune::marks::mark("send.landed");
+    }
+
+    fn require_prompt_model(&mut self) -> bool {
+        let resolved = self.picked_choice().1.unwrap_or_else(|| self.selection().model);
+        let pickers = &self.composer_ext.pickers;
+        if !resolved.id.is_empty() && (!pickers.models_loaded() || pickers.is_model_available(&resolved)) {
+            return true;
+        }
+        crate::status_toast::say(
+            self,
+            opencode_i18n::t!("prompt.toast.modelAgentRequired.title"),
+            opencode_i18n::t!("prompt.toast.modelAgentRequired.description"),
+        );
+        false
+    }
+
+    fn echo_idle(&mut self, id: &str, message: Message, starting: bool, stay_in_place: bool, from: &str, tx: &mut Tx) {
+        // A prompt sent while a stop settles runs next, so its Working shows; keep a held stop
+        // intact so cancelling an earlier in-flight prompt is not discarded before it lands.
+        let local = message.id().to_owned();
+        let holding = rune::Tracked::untracked(&self.stops).is_holding(id);
+        if matches!(*self.source, Source::Live { .. })
+            && self.fixture_run.stage.is_none()
+            && !starting
+            && !local.is_empty()
+            && !holding
+            && !rune::Tracked::untracked(&self.queue.starts).has(id)
+            && !rune::Tracked::untracked(&self.running).contains(id)
+            && !self.inbox_busy(id)
+        {
+            self.stops.record_idle_send(id, &local);
+        }
+        if !holding {
+            self.stops.forget(id);
+        }
+        let t = self.transcripts.entry(id.to_owned()).or_insert_with(|| Transcript::new(id.to_owned(), vec![]));
+        t.messages.push(message);
+        if stay_in_place {
+            session_view::composer::land_in_place(self, id, &local, from, tx);
+        } else {
+            session_view::composer::land(self, id, &local, from, tx);
+        }
+    }
+
+    fn fixture_prompt(&mut self, id: &str, prompt: &Prompt) -> String {
+        let selection = self.selection();
+        let send_no = {
+            let slot = self.kernel.slots.get_mut(&crate::app::FIXTURE_SENDS);
+            *slot += 1;
+            *slot
+        };
+        let reply = format!("msg_zzzzreply{send_no:04}");
+        let at = *self.clock;
+        self.serve_choice(id, prompt, at);
+        for e in self.fixture_run.fixture["reply"].as_array().cloned().unwrap_or_default() {
+            let mut d = e["data"].clone();
+            d["sessionID"] = id.into();
+            d["assistantMessageID"] = reply.clone().into();
+            if let Some(call) = d["id"].as_str() {
+                d["id"] = format!("{call}-{send_no:04}").into();
+            }
+            if e["type"] == "session.step.started" {
+                d["agent"] = selection.agent.clone().into();
+                d["model"] = serde_json::json!({"id": selection.model.id, "providerID": selection.model.provider, "variant": selection.model.variant});
+            }
+            self.schedule(at + e["t"].as_f64().unwrap_or(0.0), e["type"].as_str().unwrap_or(""), d);
+        }
+        let sent = format!("msg_zzzzsent{send_no:04}");
+        // A server admits every prompt to its inbox as a steer, then delivers it once the run takes it up.
+        let display = prompt.display_text.as_ref().unwrap_or(&prompt.text);
+        let item = serde_json::json!({ "type": "user", "delivery": "steer", "payload": { "text": prompt.text, "metadata": { "displayText": display } } });
+        self.schedule(at + 0.05, "session.inbox.enqueued", serde_json::json!({ "sessionID": id, "inboxID": sent, "item": item }));
+        self.schedule(at + 0.7, "session.inbox.delivered", serde_json::json!({ "sessionID": id, "inboxID": sent }));
+        self.wake_at_playback();
+        sent
     }
 
     /// Desktop's `quote.send` (`composer/machine.ts` `quote`, `submit.ts:144-166`): a prompt of

@@ -580,7 +580,7 @@ pub(crate) fn fold_turn<'a>(
                     }
                     let sum = payload.summary();
                     let rule = rules::rule_summary(name, sum);
-                    if rule.hidden { continue; }
+                    if rule.hidden || t.is_quick_replies() { continue; }
                     if rules::stopped_summary(status, sum) && sum.input.empty_input {
                         // Reserve the original slot even when its first call no longer paints.
                         if acc.key.is_none() && !rule.alone && rule.category != Category::Subagents

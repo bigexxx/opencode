@@ -104,7 +104,7 @@ fn walk_trailing_thoughts_dyn<'a>(
                     }
                 }
                 Part::Tool(t)
-                    if crate::activity::rules::rule_summary(&t.name, t.payload.summary()).hidden
+                    if t.is_quick_replies() || crate::activity::rules::rule_summary(&t.name, t.payload.summary()).hidden
                         || (crate::activity::rules::stopped_summary(&t.status, t.payload.summary()) && t.payload.summary().input.empty_input) => {}
                 _ => return false,
             }

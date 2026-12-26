@@ -525,7 +525,8 @@ impl Server {
 
     /// `POST /session/:id/prompt`. Tests point this at a local mock, never the live server.
     pub async fn send_prompt(&self, session: &str, text: &str) -> Result<(), WireError> {
-        self.write("POST", &format!("/api/session/{session}/prompt"), Some(serde_json::json!({ "text": text }))).await.map(|_| ())
+        let prompt = Prompt { text: text.to_owned(), ..Default::default() };
+        self.write("POST", &format!("/api/session/{session}/prompt"), Some(prompt.body())).await.map(|_| ())
     }
 
     /// `POST /session/:id/prompt` with an id and files; returns the id the server gave the
