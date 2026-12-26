@@ -3,7 +3,7 @@
 //! - Typing searches session titles, messages and project names, and looks up a pasted `ses_…` id
 //!   on the focused server (`GET /api/session/:id`), which heads the results while it's found.
 //! - ↑ / ↓ step through matching rows, ↩ opens the highlighted session, Esc clears and blurs; a
-//!   press outside the search clears it too, while Tab only moves focus on.
+//!   press outside a popup clears it, while inline filtering survives a change of focus.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -575,11 +575,17 @@ pub fn poll_home_search(host: &mut dyn HomeSearchHost, tx: &mut Tx) -> bool {
         sync_wake(&hs.remote_wake, HOME_REMOTE_WAKE_KEY, None, tx);
         return changed;
     }
-    // Focus anywhere in the search keeps it open; leaving it by the keys keeps its text, a
-    // press anywhere else clears it (`blur`, and the document `pointerdown` that closes it).
+    // Keep the inline filter through pointer-down: clearing it on blur can remove an
+    // older result from the recent list before the row receives the click.
     let within = host.search_input().focused || tx.focused() == Some("search-clear");
     if within != host.home_search().search.focused {
-        let event = if within { Event::Focused } else if tx.focus_visible() { Event::Blurred } else { Event::Closed };
+        let event = if within {
+            Event::Focused
+        } else if tx.focus_visible() || host.search_inline() {
+            Event::Blurred
+        } else {
+            Event::Closed
+        };
         home_search_step(host, event, tx);
         tx.instant();
         changed = true;

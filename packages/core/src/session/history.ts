@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
+import { and, asc, between, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
 import { Message } from "@opencode/ai/effect"
 import { Effect, Option, Schema, SchemaGetter } from "effect"
 import type { Credential } from "@opencode/schema/credential"
@@ -357,6 +357,68 @@ export const load = Effect.fn("SessionHistory.load")(function* (
 ) {
   return (yield* messageEntries(db, sessionID, boundary)).map((entry) => entry.message)
 })
+
+export interface TaskInputsCursor {
+  readonly before: number
+  readonly after: number | undefined
+}
+
+/**
+ * Read task inputs back to the last local summary, newest page first, in chronological
+ * order within each page. Separate queries use session_message_session_type_seq_idx
+ * without scanning assistant rows. The cursor carries the summary boundary across pages.
+ */
+export const taskInputs = Effect.fn("SessionHistory.taskInputs")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  limit: number,
+  cursor?: TaskInputsCursor,
+) {
+  const after = cursor === undefined ? (yield* latestCompaction(db, sessionID, "local"))?.seq : cursor.after
+  const before = cursor?.before
+  const users = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(
+      and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "user"), seqRange(after, before)),
+    )
+    .orderBy(desc(SessionMessageTable.seq))
+    .limit(limit)
+    .all()
+    .pipe(Effect.orDie)
+  // Don't rescan older non-automation rows when a full page of users sets a tighter lower bound.
+  const oldestUser = users.length === limit ? users.at(-1)?.seq : undefined
+  const synthetics = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        eq(SessionMessageTable.type, "synthetic"),
+        sql`json_extract(${SessionMessageTable.data}, '$.metadata.source') = 'automation'`,
+        seqRange(oldestUser ?? after, before),
+      ),
+    )
+    .orderBy(desc(SessionMessageTable.seq))
+    .limit(limit)
+    .all()
+    .pipe(Effect.orDie)
+  // A full automation page can end before we reach the oldest user. Defer those users too.
+  const oldestSynth = synthetics.length === limit ? synthetics.at(-1)?.seq : undefined
+  const keptUsers = oldestSynth === undefined ? users : users.filter((row) => row.seq >= oldestSynth)
+  const page = [...keptUsers, ...synthetics].sort((a, b) => a.seq - b.seq)
+  const messages = yield* decodeMessageRows(db, page)
+  const floor = oldestSynth ?? oldestUser
+  return { messages, next: floor === undefined ? undefined : { before: floor, after } }
+})
+
+// Without sqlite_stat1, BETWEEN keeps SQLite on the type index for a two-sided range.
+const seqRange = (after: number | undefined, before: number | undefined) => {
+  if (after !== undefined && before !== undefined) return between(SessionMessageTable.seq, after, before - 1)
+  if (after !== undefined) return gte(SessionMessageTable.seq, after)
+  if (before !== undefined) return lt(SessionMessageTable.seq, before)
+  return undefined
+}
 
 // A checkpoint can hide the user message that started the current work. Read only its
 // metadata, stopping at idle so a background wake never inherits an earlier client's options.
