@@ -11,6 +11,7 @@ import { Session } from "@opencode/schema/session"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
 import { advance, drain } from "./lib/clock"
+import { desktopAway } from "./fixture/push"
 import { testEffect } from "./lib/effect"
 
 interface Call {
@@ -37,7 +38,7 @@ const relay = async (input: Request | string | URL, init?: RequestInit) => {
 
 const it = testEffect(
   LayerNode.compile(LayerNode.group([PushSender.node, PushList.node, KV.node, Bus.node]), {
-    replacements: [LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay))],
+    replacements: [desktopAway, LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay))],
   }),
 )
 

@@ -15,6 +15,7 @@ import { Project } from "@opencode/core/project"
 import { Provider } from "@opencode/core/provider"
 import { PushCrypto } from "@opencode/core/push/crypto"
 import { PushList } from "@opencode/core/push/list"
+import { desktopAway } from "./fixture/push"
 import { PushSender } from "@opencode/core/push/sender"
 import { PushWatcher } from "@opencode/core/push/watcher"
 import { Session } from "@opencode/core/session"
@@ -85,6 +86,7 @@ const nodes = LayerNode.group([
 const it = testEffect(
   LayerNode.compile(nodes, {
     replacements: [
+      desktopAway,
       LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay)),
       Session.node.replace(
         Layer.mock(Session.Service, {

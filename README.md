@@ -59,6 +59,7 @@ This is an independently maintained fork of [OpenCode](https://github.com/anomal
 
 #### Server and integrations
 
+- **Automatic push muting on macOS.** The local server skips phone alerts across all sessions while OpenCode Desktop (`ai.opencode.desktop`) is in front with a visible window and the Mac has received input in the last two minutes. New alerts resume when you switch apps, minimize all Desktop windows, lock the Mac or go idle.
 - **Full support for Relay on iPhone and iPad.** [Download Relay for OpenCode on the App Store](https://apps.apple.com/app/relay-for-opencode/id6838230151) and pair it with this fork's server. You can continue Desktop sessions on your phone or tablet, search message history, dictate prompts, preview file changes before a rewind and take control of a Desktop browser tab.
 - **Quick replies.** Clients can set `metadata.experimental.quickReplies: true` on a prompt to let the model suggest up to three follow-ups with `quick_replies`. The setting stays active through context compaction. The agent finishes without waiting. Tapping a suggestion sends its `prompt` or, if omitted, its `label` as a regular chat message.
 - **[Dictation](./docs/ios-server-dictation.md).** On macOS, Desktop shows a recording timer and audio levels. Desktop and Relay can send audio through the connected server to OpenAI using the server's API key. `experimental.dictation` supports multiple languages, a custom vocabulary and optional hints from recent session messages.

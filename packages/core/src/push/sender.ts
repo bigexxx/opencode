@@ -7,6 +7,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { KV } from "../kv.js"
 import { PushCrypto } from "./crypto.js"
+import { PushDesktop } from "./desktop.js"
 import { PushList } from "./list.js"
 
 export interface Notification {
@@ -168,6 +169,8 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const list = yield* PushList.Service
+    const desktop = yield* PushDesktop.Service
+    const pending = new Set<Notification>()
     const kv = yield* KV.Service
     const http = yield* HttpClient.HttpClient
     const scope = yield* Scope.Scope
@@ -212,6 +215,10 @@ const layer = Layer.effect(
         return true
       })
       if (devices.length === 0) return
+      // A reply or a view can clear the alert while macOS is answering.
+      pending.add(notification)
+      const active = yield* desktop.active
+      if (!pending.delete(notification) || active) return
       const previous = yield* getSent(notification.id)
       // Recorded before pushing, so a clear that comes while the pushes are in flight still reaches these phones.
       yield* kv.set(sentKey(notification.id), {
@@ -230,6 +237,7 @@ const layer = Layer.effect(
     })
 
     const clear = Effect.fn("PushSender.clear")(function* (ids: ReadonlyArray<string>, time: number) {
+      for (const item of pending) if (ids.includes(item.id)) pending.delete(item)
       const cleared: (typeof Sent.Type & { id: string })[] = []
       for (const id of ids) {
         const sent = yield* getSent(id)
@@ -250,6 +258,7 @@ const layer = Layer.effect(
     })
 
     const clearSession = Effect.fn("PushSender.clearSession")(function* (sessionID: string, time: number) {
+      for (const item of pending) if (item.sessionID === sessionID) pending.delete(item)
       const ids = (yield* KV.scanAll(kv, sentPrefix, 1000)).flatMap((entry) => {
         const sent = decodeSent(entry.value)
         return Option.isSome(sent) && sent.value.sessionID === sessionID ? [entry.key.slice(sentPrefix.length)] : []
@@ -267,4 +276,8 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeGlobalNode({ service: Service, layer, deps: [PushList.node, KV.node, httpClient] })
+export const node = makeGlobalNode({
+  service: Service,
+  layer,
+  deps: [PushList.node, PushDesktop.node, KV.node, httpClient],
+})

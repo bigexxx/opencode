@@ -10,6 +10,7 @@ import { Push } from "@opencode/schema/push"
 import { Session } from "@opencode/schema/session"
 import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
 import { testEffect } from "../lib/effect"
+import { desktopAway } from "../fixture/push"
 import { waitUntil } from "../lib/eventually"
 import { makePluginTestLayer } from "./fixture"
 
@@ -22,7 +23,10 @@ const relay = async (input: Request | string | URL, init?: RequestInit) => {
 }
 
 const it = testEffect(
-  makePluginTestLayer(undefined, undefined, [LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay))]),
+  makePluginTestLayer(undefined, undefined, [
+    desktopAway,
+    LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay)),
+  ]),
 )
 
 beforeEach(() => {
