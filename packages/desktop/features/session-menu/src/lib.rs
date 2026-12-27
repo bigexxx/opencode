@@ -7,7 +7,7 @@
 //! | --- | --- |
 //! | Sidebar tab | Rename, Close tab, Close other tabs, Close tabs to the right, —, Delete session… |
 //! | Home row | Open, Open in background, —, Rename, Export…, Mark as read or unread, —, Delete… |
-//! | Session header | Rename, Export…, —, Delete… |
+//! | Session header | Rename, Fork entire session, Pin or Unpin, Export, —, Delete… |
 //! | Recent row | Pin (or Unpin, Move up, Move down), Mute or Unmute, Hide, —, Rename, Archive, —, Delete… |
 //! | Inbox card, project sidebar row | Rename (a dialog: `rename_dialog`), Export…, Mark as read or unread, Archive (the inbox), —, Delete… |
 //!
@@ -216,6 +216,14 @@ fn item(id: &'static str, title: impl Into<String>, enabled: bool) -> Line {
     Line::Item(Item { id, title: title.into(), enabled, danger: false })
 }
 
+/// Leading actions shared by the header menu and its unloaded WebAssembly view.
+pub fn header_actions(can_rename: bool, can_duplicate: bool) -> [Line; 2] {
+    [
+        item("rename", opencode_i18n::t!("common.rename"), can_rename),
+        item("duplicate", opencode_i18n::t!("rune.session.forkFull"), can_duplicate),
+    ]
+}
+
 fn mute_line(server: &ServerKey, id: &str) -> Line {
     let muted = preferences::muted(server, id);
     item(
@@ -391,15 +399,13 @@ fn lines_inner(host: &dyn SessionMenuHost, t: &Target, plugins: Option<Vec<Line>
         Spot::Row | Spot::Header if known.is_none_or(|i| i.parent.is_some() && t.spot == Spot::Header) => vec![],
         Spot::Header => {
             let regenerating = host.menus().generating(&t.server, &t.id);
-            [
-                item("rename", opencode_i18n::t!("common.rename"), !regenerating),
-            ]
-            .into_iter()
-            .chain(host.pin_menu_extra(&t.server, &t.id))
-            .chain([export::submenu(!exporting(host, &t.server, &t.id))])
-            .chain(plugins.unwrap_or_else(|| plugin_lines(host, &t.id)))
-            .chain([Line::Sep, item("delete", asks(opencode_i18n::t!("common.delete")), true)])
-            .collect()
+            header_actions(!regenerating, host.can_duplicate_session(&t.server, &t.id))
+                .into_iter()
+                .chain(host.pin_menu_extra(&t.server, &t.id))
+                .chain([export::submenu(!exporting(host, &t.server, &t.id))])
+                .chain(plugins.unwrap_or_else(|| plugin_lines(host, &t.id)))
+                .chain([Line::Sep, item("delete", asks(opencode_i18n::t!("common.delete")), true)])
+                .collect()
         }
         Spot::Row => {
             // `home/sessions/view.tsx:924-942`, `project-session-row.tsx:214-230` (opencode#66576, opencode#67748):

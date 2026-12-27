@@ -41,7 +41,7 @@ use rune_kit::ButtonVariant;
 use serde_json::Value;
 use session_view::palette::Pal;
 
-use super::FORK;
+use super::{FORK, Target};
 use crate::App;
 use crate::message_nav::{JUMP, MESSAGE_NAV};
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
@@ -96,7 +96,7 @@ impl HistoryOverlay {
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 pub(crate) enum PendingAction {
     OpenFork { restore_composer: bool },
-    ForkFrom { session: String, message_id: String },
+    Fork { session: String, target: Target },
     OpenJump { restore_composer: bool },
     NavigateMessage { offset: i32 },
     UndoLast,
@@ -128,7 +128,7 @@ impl PendingAction {
     }
     fn target_session(&self) -> Option<&str> {
         match self {
-            Self::ForkFrom { session, .. } | Self::RewindTo { session, .. }
+            Self::Fork { session, .. } | Self::RewindTo { session, .. }
             | Self::ToggleMessageMenu { session, .. } | Self::RecallOnLimit { session, .. }
             | Self::RecallRecentLimit { session } => Some(session.as_str()),
             Self::UndoRewind(undo) => Some(undo.session.as_str()),
@@ -157,7 +157,7 @@ impl PendingRequest {
 pub(crate) struct HistoryModule {
     pub(crate) init_state: fn(&mut App),
     pub(crate) fork_can_session: fn(&App) -> bool,
-    pub(crate) fork_from: fn(&mut App, &str, &str, &mut Tx) -> bool,
+    pub(crate) fork_target: fn(&mut App, &str, Target, &mut Tx) -> bool,
     pub(crate) fork_open: fn(&mut App, &mut Tx) -> bool,
     pub(crate) fork_close: fn(&mut App, bool),
     pub(crate) fork_key: fn(&mut App, &KeyEvent, &mut Tx) -> bool,
@@ -258,7 +258,13 @@ fn build_module() -> HistoryModule {
     HistoryModule {
         init_state: init_state_impl,
         fork_can_session: |s| fork::can_fork_session(s),
-        fork_from: |s, sid, mid, tx| fork::fork_from(s, sid, mid, tx),
+        fork_target: |s, sid, target, tx| {
+            // A live full fork copies history on the server without reading local messages.
+            if matches!(target, Target::Before(_)) || fork::ForkHost::is_simulated(s) {
+                s.unpack_all_cold(sid);
+            }
+            fork::fork_target(s, sid, target, tx)
+        },
         fork_open: |s, tx| fork::open(s, tx),
         fork_close: |s, restore| fork::close(s, restore),
         fork_key: |s, ev, tx| fork::key(s, ev, tx),
@@ -497,7 +503,7 @@ fn replay_pending(s: &mut App, m: HistoryModule, action: PendingAction, tx: &mut
             unpack_if(s, id);
             let _opened = (m.fork_open)(s, tx);
         }
-        PendingAction::ForkFrom { session, message_id } => { s.unpack_all_cold(&session); let _started = (m.fork_from)(s, &session, &message_id, tx); }
+        PendingAction::Fork { session, target } => { let _started = (m.fork_target)(s, &session, target, tx); }
         PendingAction::OpenJump { restore_composer } => {
             if restore_composer && s.has_composer() { s.composer.focused = true; }
             let id = crate::message_nav::displayed_session_id(s).map(str::to_owned);

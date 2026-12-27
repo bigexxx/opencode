@@ -525,6 +525,7 @@
   "rune.session.chip.subagentOf": "Subagent of “{{parent}}”",
   "rune.session.exportJson": "JSON",
   "rune.session.exportMarkdown": "Markdown",
+  "rune.session.forkFull": "Fork entire session",
   "rune.session.forkedFrom": "Forked from {{title}}",
   "rune.session.forkedFromDeleted": "Forked from a deleted session",
   "rune.session.forkedFromSource": "original session",

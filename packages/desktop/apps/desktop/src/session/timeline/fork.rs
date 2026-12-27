@@ -11,6 +11,7 @@
 pub(crate) mod split;
 
 pub use opencode_feature_history::fork::{FORK_OVERLAY_ID, ForkState};
+pub(crate) use opencode_feature_history::fork::machine::Target;
 
 use opencode_feature_history::fork::ForkHost;
 use opencode_feature_history::rewind::SavedDraft;
@@ -155,9 +156,12 @@ impl App {
     }
 
     pub fn fork_from(&mut self, session: &str, message_id: &str, tx: &mut Tx) -> bool {
+        self.fork_target(session, Target::Before(message_id.to_owned()), tx)
+    }
+
+    pub(crate) fn fork_target(&mut self, session: &str, target: Target, tx: &mut Tx) -> bool {
         if let Some(m) = split::ready_module(self) {
-            self.unpack_all_cold(session);
-            return (m.fork_from)(self, session, message_id, tx);
+            return (m.fork_target)(self, session, target, tx);
         }
         #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
         {
@@ -167,7 +171,7 @@ impl App {
             split::enqueue_explicit(
                 self,
                 Some(session),
-                PendingAction::ForkFrom { session: session.to_owned(), message_id: message_id.to_owned() },
+                PendingAction::Fork { session: session.to_owned(), target },
                 tx,
             );
             true

@@ -295,6 +295,10 @@ pub trait SessionMenuHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlay
     fn unarchive_session(&mut self, server: &ServerKey, id: &str) {
         let _ = (server, id);
     }
+    /// Whether the open session can be forked with its entire history.
+    fn can_duplicate_session(&self, _server: &ServerKey, _id: &str) -> bool {
+        false
+    }
     /// Duplicates/forks session `id` on `server`.
     fn duplicate_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
         let _ = (server, id, tx);

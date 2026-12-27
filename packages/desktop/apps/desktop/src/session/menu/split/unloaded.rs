@@ -9,7 +9,7 @@
 
 #![deny(unsafe_code)]
 
-use opencode_feature_session_menu::{Item, Line, Spot, Target, copy};
+use opencode_feature_session_menu::{Item, Line, SessionMenuHost, Spot, Target, copy, header_actions};
 use opencode_kit::servers::ServerKey;
 use opencode_kit::wire_error::WireError;
 use opencode_ui::popup::{self, Menu};
@@ -228,7 +228,7 @@ pub(super) fn open_lines(s: &mut App, t: &Target) -> Vec<Line> {
                 .collect()
         }
         Spot::Row | Spot::Header if known.is_none_or(|i| i.parent.is_some() && t.spot == Spot::Header) => Vec::new(),
-        Spot::Header => [item("rename", opencode_i18n::t!("common.rename"), !regenerating)]
+        Spot::Header => header_actions(!regenerating, s.can_duplicate_session(&t.server, &t.id))
             .into_iter()
             .chain(super::super::pin_menu_extra(s, &t.server, &t.id))
             .chain([super::facades::export::submenu(!exporting)])

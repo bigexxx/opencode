@@ -334,6 +334,19 @@ impl SessionMenuHost for App {
         crate::servers::runtime::with_server(self, server, |s| App::unarchive_session(s, id));
     }
 
+    fn can_duplicate_session(&self, server: &ServerKey, id: &str) -> bool {
+        server == crate::servers::runtime::active(self)
+            && self.active_session_id() == Some(id)
+            && self.can_fork_session()
+            && !self.kernel.slots.get(&crate::fork::FORK).is_pending()
+    }
+
+    fn duplicate_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
+        if self.can_duplicate_session(server, id) {
+            let _started = self.fork_target(id, crate::fork::Target::Full, tx);
+        }
+    }
+
     fn on_sessions_hidden(&mut self, server: &ServerKey, ids: &[String], tx: &mut Tx) {
         self.on_sessions_hidden_impl(server, ids, tx);
     }
