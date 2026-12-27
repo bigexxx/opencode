@@ -7,7 +7,8 @@ import { Permission } from "../../permission.js"
 
 export const name = "quick_replies"
 
-const description = `When the requested work is complete and there is a clear optional next step, call this once just before your final answer. Offer 1–3 distinct quick replies in the user's language, most useful first. Skip it when nothing naturally follows.
+const description = `Call \`${name}\` directly. Never look it up with Code Mode's \`search\` or call it inside \`execute\`.
+When the requested work is complete and there is a clear optional next step, call it once as the last tool before your final answer. Offer 1–3 distinct quick replies in the user's language, most useful first. Skip it when nothing naturally follows.
 After a follow-up question, offer previously suggested actions again if they are still relevant, still pending, and the user hasn't declined them.
 Each button sends a normal user message only if tapped. This tool never waits for a reply or grants approval. Never defer requested work to a button. Use question for decisions you need to proceed.
 Keep the final answer self-contained. Don't repeat the buttons in it.`

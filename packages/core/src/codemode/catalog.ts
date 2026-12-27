@@ -60,9 +60,11 @@ export const key = (block: Block) =>
 // prettier-ignore
 export const header = `# Code Mode
 
-The tools and namespaces below, and \`search\`, cannot be called directly: they only work as JavaScript inside \`execute\`. Every other tool you have is a normal tool call: call it directly, never inside \`execute\`.
+Check the direct tools for this request first. They are listed alongside \`execute\`. Call them directly. Never look them up with \`search\` or call them inside \`execute\`. \`search\` only covers Code Mode, so a missing result does not mean a direct tool is unavailable.
 
-Tools with signatures below are ready to call on \`tools\` with \`await\`. For any other tool (standalone tools without signatures, or tools in a namespace) call \`search(...)\` first and use the exact \`path\` and \`signature\` it returns, for example \`await tools.github.get_issue({ ... })\`. Search before saying you can't do something. Never guess names or arguments.
+The tools and namespaces below, and \`search\`, cannot be called directly: they only work as JavaScript inside \`execute\`. If no direct tool fits, search this catalog before saying a capability is unavailable.
+
+Use \`await\` to call Code Mode tools on \`tools\`. For a Code Mode tool without a signature below, call \`search(...)\` first and use the exact \`path\` and \`signature\` it returns, for example \`await tools.github.get_issue({ ... })\`. Never guess names or arguments.
 
 - ${searchSignature}`
 
