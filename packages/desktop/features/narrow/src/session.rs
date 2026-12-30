@@ -253,6 +253,9 @@ fn location_bar(host: &dyn NarrowHost, p: &Pal, id: &str, hairline: f32) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border)
         .children(trigger)
+        .children(host.location_action(p, id).map(|action| {
+            row().grow(1.0).center_y().child(rune::spacer()).child(if touch { action.h(h) } else { action })
+        }))
 }
 
 /// The picked panel's narrow view, filling the rest of the panel.

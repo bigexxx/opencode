@@ -267,6 +267,7 @@ pub(super) fn header_with_context(
         (
             plugins::version(s),
             ctx_snap.map(|snap| snap.stamp),
+            info.and_then(|i| changes::counts(s, i)),
             crate::plugin_host::header_surfaces_version(s),
             crate::plugin_host::ui::tooltip::slot_version_any(s, &["slot:session.header:"]),
         ),
@@ -439,6 +440,7 @@ fn header_in_with_toggle(
         .no_window_drag()
         .children(status_el)
         .children(find_el.map(|bar| bar.shrink().min_w(0.0)))
+        .children(info.and_then(|i| changes::button(s, p, i, compact)))
         .children(slots)
         // Pulled back over its gap, so with the side region open it takes no room at all: the
         // actions end 12 from the header's end, as Desktop's do.

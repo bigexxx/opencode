@@ -3,6 +3,7 @@
 //! folder as submenus (Copy branch name, Open in terminal; Copy path, Reveal, Open in), the
 //! session's changes, the server when it isn't this computer's only one, and Edit project.
 
+use super::changes::{self, Changes};
 use opencode_kit::json::lenient::{
     KeyStr, StrictIgnored, StrictLenientU64, lenient_arms, strict_drain_map, strict_drain_seq,
 };
@@ -37,7 +38,7 @@ struct BranchEntry {
 pub struct Location {
     branches: FxHashMap<(ServerKey, String), BranchEntry>,
     clock: u64,
-    changes: Changes,
+    pub(super) changes: Changes,
     pub(super) recovery: Option<super::move_recovery::Recovery>,
     recovery_gen: u64,
 }
@@ -93,7 +94,7 @@ impl Location {
 
     pub(crate) fn active_reading_key(&self) -> Option<(&ServerKey, &str)> {
         match &self.changes {
-            Changes::Reading(srv, dir) => Some((srv, dir.as_str())),
+            Changes::Reading(watch, _) => Some((&watch.server, &watch.dir)),
             _ => None,
         }
     }
@@ -104,7 +105,7 @@ impl Location {
 
     pub(crate) fn has_server(&self, server: &ServerKey) -> bool {
         self.branches.keys().any(|(srv, _)| srv == server)
-            || self.changes.server() == Some(server)
+            || self.changes.watch().is_some_and(|w| &w.server == server)
             || self.recovery.as_ref().is_some_and(|r| r.server == *server)
     }
 
@@ -114,8 +115,8 @@ impl Location {
     #[must_use]
     pub(crate) fn forget_server(&mut self, server: &ServerKey) -> bool {
         self.branches.retain(|(srv, _), _| srv != server);
-        if self.changes.server() == Some(server) {
-            self.changes = Changes::Closed;
+        if self.changes.watch().is_some_and(|w| &w.server == server) {
+            self.changes.close();
         }
         let was_recovery_open = if self.recovery.as_ref().is_some_and(|r| r.server == *server) {
             self.recovery.take().is_some_and(|r| r.is_open())
@@ -189,11 +190,9 @@ impl Location {
                 .saturating_add(dir.capacity())
                 .saturating_add(entry.branch.as_ref().map_or(0, String::capacity));
         }
-        match &self.changes {
-            Changes::Closed => {}
-            Changes::Reading(srv, dir) | Changes::Ready(srv, dir, ..) | Changes::Failed(srv, dir) => {
-                total = total.saturating_add(add_srv(srv)).saturating_add(dir.capacity());
-            }
+        if let Some(watch) = self.changes.watch() {
+            total = total.saturating_add(add_srv(&watch.server)).saturating_add(watch.dir.capacity())
+                .saturating_add(std::mem::size_of_val(watch));
         }
         if let Some(rec) = &self.recovery {
             total = total.saturating_add(add_srv(&rec.server)).saturating_add(rec.estimated_bytes());
@@ -233,9 +232,8 @@ pub(crate) fn branch_updated(s: &mut App, server: &ServerKey, dir: &str, branch:
     }
 }
 
-/// Streams `(file_count, additions, deletions)` from `/api/vcs/diff?mode=working&context=0&…`
-/// while draining `"patch"` / `"before"` / `"after"` via `StrictIgnored` (zero DOM / patch strings).
-fn parse_diff_summary_bytes(bytes: &[u8]) -> Result<Option<(usize, u32, u32)>, String> {
+/// Sum `/api/vcs/status` as it decodes, without retaining paths or allocating a file list.
+pub(super) fn parse_status_bytes(bytes: &[u8]) -> Result<Option<(usize, u32, u32)>, String> {
     opencode_kit::json::from_slice::<WireDiffSummaryEnvelope>(bytes)
         .map(|v| v.0)
         .map_err(|e| e.to_string())
@@ -322,25 +320,6 @@ impl<'de> Deserialize<'de> for WireDiffSummaryEnvelope {
     }
 }
 
-/// The location menu's working-tree count is ungrouped, independent of the Review tab's scope.
-#[derive(Default)]
-enum Changes {
-    #[default]
-    Closed,
-    Reading(ServerKey, String),
-    Ready(ServerKey, String, usize, u32, u32),
-    Failed(ServerKey, String),
-}
-
-impl Changes {
-    fn server(&self) -> Option<&ServerKey> {
-        match self {
-            Self::Closed => None,
-            Self::Reading(srv, _) | Self::Ready(srv, ..) | Self::Failed(srv, _) => Some(srv),
-        }
-    }
-}
-
 /// Opens the location card for the routed session, and reads the branches it shows: its
 /// folder's, and its project root's for a folder on none.
 pub(super) fn open_card(s: &mut App, tx: &mut Tx) {
@@ -355,30 +334,8 @@ pub(super) fn open_card(s: &mut App, tx: &mut Tx) {
         return show(s, &info, tx);
     }
     let server = crate::servers::runtime::active(s).clone();
-    // The changes row keeps the session's changes fresh while the card shows, and Move session
-    // to lists the project's worktrees as they are now.
-    if s.live() {
-        let srv_key = server.clone();
-        let dir = session_dir.clone();
-        s.location.changes = Changes::Reading(srv_key.clone(), dir.clone());
-        s.job_async(move |srv| async move {
-            let path = format!("/api/vcs/diff?mode=working&context=0&location%5Bdirectory%5D={}", crate::switcher::encode(&dir));
-            let answer = srv
-                .get_json_within_with(&path, VCS_TIMEOUT, parse_diff_summary_bytes)
-                .await
-                .ok()
-                .flatten();
-            Box::new(move |s: &mut App, tx: &mut Tx| {
-                if matches!(&s.location.changes, Changes::Reading(k, p) if *k == srv_key && p == &dir) {
-                    s.location.changes = match answer {
-                        Some((count, a, d)) => Changes::Ready(srv_key.clone(), dir, count, a, d),
-                        None => Changes::Failed(srv_key.clone(), dir),
-                    };
-                    reshow(s, &srv_key, tx);
-                }
-            }) as Apply
-        });
-    } else {
+    // The header and the open card share one working-tree status read.
+    if !s.live() {
         s.ensure_session_review(&info.id);
     }
     let resolved = s.project_for_session_in(&info, &session_dir).cloned();
@@ -412,7 +369,7 @@ pub(super) fn open_card(s: &mut App, tx: &mut Tx) {
 }
 
 /// Draws the open card again with what it's learned.
-fn reshow(s: &mut App, server: &ServerKey, tx: &mut Tx) {
+pub(super) fn reshow(s: &mut App, server: &ServerKey, tx: &mut Tx) {
     if s.popup.open_at(TRIGGER)
         && let crate::Route::Session { id, server: route_server, .. } = &*s.route
         && route_server == server
@@ -546,7 +503,7 @@ fn show(s: &mut App, info: &opencode_kit::model::SessionInfo, tx: &mut Tx) {
         }
         Some("copy-branch") => copied(s, branch.as_deref().unwrap_or_default(), tx),
         Some("open-terminal") => s.create_terminal_tab(None, tx),
-        Some("changes") => s.show_review(&sid, tx),
+        Some("changes") => changes::open_review(s, &sid, tx),
         Some("copy-path") => copied(s, &dir, tx),
         Some("reveal") => {
             if let Err(e) = reveal_target(s, &dir).and_then(|t| reveal(&t)) {
@@ -574,13 +531,11 @@ fn show(s: &mut App, info: &opencode_kit::model::SessionInfo, tx: &mut Tx) {
 fn changes_row(s: &App, server: &ServerKey, dir: &str, sid: &str) -> Item {
     let item = |title: &str| Item::new("changes", title.to_owned()).icon(&ic::REVIEW);
     if s.live() {
-        return match &s.location.changes {
-            Changes::Ready(k, p, 0, ..) if k == server && p == dir => item(t!("plugin.details.noChanges")),
-            Changes::Ready(k, p, n, a, d) if k == server && p == dir => {
-                let (n, a, d) = (*n, *a, *d);
-                item(&opencode_i18n::plural!("ui.sessionTurn.diffs.changed", n)).diff(a, d)
-            }
-            Changes::Failed(k, p) if k == server && p == dir => item(t!("rune.review.readFailed")),
+        let changes = &s.location.changes;
+        return match changes.totals(server, dir) {
+            Some((0, ..)) => item(t!("plugin.details.noChanges")),
+            Some((n, a, d)) => item(&opencode_i18n::plural!("ui.sessionTurn.diffs.changed", n)).diff(a, d),
+            None if matches!(changes, Changes::Failed(w, _) if w.matches(server, dir)) => item(t!("rune.review.readFailed")),
             _ => item(t!("plugin.details.loadingChanges")),
         };
     }

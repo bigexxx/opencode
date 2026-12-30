@@ -137,6 +137,10 @@ pub trait NarrowHost: opencode_kernel::AppEnv {
         let _ = (p, session_id);
         None
     }
+    /// Optional trailing action in the conversation's location bar.
+    fn location_action(&self, _p: &Pal, _session_id: &str) -> Option<El> {
+        None
+    }
     /// Renders narrow panel view `view` for `session_id` at `size` (`(width, height)`, `mobile: true`).
     /// `view_title` is `Some` when `view` matches an entry from [`Self::narrow_views`].
     fn render_narrow_panel(

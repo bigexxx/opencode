@@ -24,6 +24,7 @@ use rune::{Cx, El, KeyEvent, PointerPress, Tx};
 use session_view::palette::Pal;
 
 use crate::servers::runtime::{active, same_peer_key};
+use crate::view::changes;
 use crate::{App, Route};
 
 fn draft_or_tab_status(s: &App, t: &crate::tabs::Tab) -> Option<NarrowTabStatus> {
@@ -275,6 +276,7 @@ impl NarrowHost for App {
         )
             .hash(&mut h);
         if let Some(info) = self.session_untracked(session_id) {
+            changes::counts(self, info).hash(&mut h);
             let project = self.project_for_session(info);
             let name = (!opencode_kit::path::is_scratch(&info.directory)).then(|| crate::view::project_or_dir(project, &info.directory));
             let worktree = info
@@ -318,6 +320,10 @@ impl NarrowHost for App {
             .flatten();
         let collapse = if info.parent.is_some() { 2 } else { 0 };
         Some(crate::view::location::trigger(self, p, project, name.as_deref(), worktree.as_deref(), collapse, false))
+    }
+
+    fn location_action(&self, p: &Pal, session_id: &str) -> Option<El> {
+        changes::button(self, p, self.session_untracked(session_id)?, false)
     }
 
     fn render_narrow_panel(

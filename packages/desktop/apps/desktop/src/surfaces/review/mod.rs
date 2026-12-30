@@ -56,6 +56,18 @@ impl ReviewHost for App {
         Some(info.directory.clone())
     }
 
+    fn git_worktree(&self, sid: &str) -> Option<String> {
+        let info = self.session_untracked(sid)?;
+        let dir = info.directory.as_str();
+        let project = self.project(&info.project)?;
+        // Only widen the search for a known Git project. A containing folder from
+        // the recent projects list can belong to a different repository.
+        if dir.is_empty() || dir == project.directory || !opencode_kit::model::project_git(&project.id) {
+            return None;
+        }
+        self.session_project_root(sid).filter(|root| root != dir)
+    }
+
     fn fixture_root(&self) -> Option<&Value> {
         Some(&self.fixture_run.fixture)
     }
@@ -391,6 +403,9 @@ impl Feature<App> for ReviewFeature {
                 crate::files::split::ready_module(s).is_some_and(|m| (m.poll_review)(s, tx))
             })
             .after("files.split");
+        builder
+            .schedule(crate::tick::stage::REACT_PANELS, "review.status", crate::view::changes::poll)
+            .after("review.poll");
     }
 }
 

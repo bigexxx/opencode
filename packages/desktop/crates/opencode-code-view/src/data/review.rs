@@ -77,6 +77,8 @@ pub struct ReviewFileMeta {
 pub struct ReviewFetchSpec {
     pub session_id: String,
     pub directory: String,
+    /// Query Git at the worktree root; keep `directory` for the session's cache and stale-read checks.
+    pub worktree: Option<String>,
     pub mode: ChangeMode,
     pub revision: u64,
     pub diff_mode: DiffMode,
@@ -462,7 +464,7 @@ pub async fn fetch_live_diff_only(server: &Server, spec: ReviewFetchSpec) -> Fet
 }
 
 async fn fetch_live_review(server: &Server, spec: ReviewFetchSpec, scope: ReviewFetchScope) -> FetchedDiffs {
-    let loc = format!("location%5Bdirectory%5D={}", encode_uri_component(&spec.directory));
+    let loc = format!("location%5Bdirectory%5D={}", encode_uri_component(spec.worktree.as_deref().unwrap_or(&spec.directory)));
     let ctx = match scope {
         ReviewFetchScope::SummaryOnly => 0,
         ReviewFetchScope::Full => FULL_DIFF_CONTEXT,

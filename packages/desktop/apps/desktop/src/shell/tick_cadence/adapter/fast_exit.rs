@@ -347,6 +347,7 @@ pub(crate) fn try_certify_fast_exit(
         .min(cad_due)
         .min(sec_due)
         .min(mem_due)
+        .min(crate::view::changes::next_due(s))
         .min(pages_due);
     #[cfg(not(target_arch = "wasm32"))]
     {

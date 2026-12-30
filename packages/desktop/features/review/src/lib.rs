@@ -507,6 +507,8 @@ pub trait ReviewHost: opencode_kernel::AppEnv {
 
     fn session_directory(&self, sid: &str) -> Option<&str>;
     fn session_project_root(&self, sid: &str) -> Option<String> { self.session_directory(sid).map(str::to_owned) }
+    /// Git reports paths relative to the worktree even for a session started in a subdirectory.
+    fn git_worktree(&self, _sid: &str) -> Option<String> { None }
     fn live_server(&self) -> Option<&Server>;
     fn fixture_root(&self) -> Option<&Value> { None }
     /// The source session `sid` last chose, where the host keeps one (Desktop's stored review state).

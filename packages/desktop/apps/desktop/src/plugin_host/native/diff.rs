@@ -106,10 +106,17 @@ impl binding::Service for DiffServiceHost {
                 let id = sid.clone();
                 let origin = ServerOrigin::capture(app);
                 let unlisted = app.live() && app.session(&sid).is_none_or(|s| s.directory.is_empty());
+                let restore = self.vmx.half.is_builtin("review");
                 app.later(Box::new(move |s: &mut App, _: &mut Tx| {
-                    if origin.matches(s) {
-                        crate::files::split::set_session_change_mode_bg(s, &id, mode, unlisted);
+                    if !origin.matches(s) { return; }
+                    // Waking Review queues its saved mode before the header's click has
+                    // selected Git. Keep a comparison already opened by the native UI.
+                    if restore && let Some(m) = crate::files::split::ready_module(s)
+                        && (m.diff_has_read_scope)(s, &id, (m.diff_source)(s, &id), full)
+                    {
+                        return;
                     }
+                    crate::files::split::set_session_change_mode_bg(s, &id, mode, unlisted);
                 }));
             }
             Ok(())

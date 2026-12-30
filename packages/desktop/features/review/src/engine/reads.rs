@@ -210,6 +210,7 @@ fn ensure_session_with_scope(host: &mut dyn ReviewHost, session_id: &str, scope:
     // Fetch `/api/vcs` concurrently on its own channel so `/api/vcs/diff` never waits on it.
     prefetch_vcs(host, &directory);
     if host.review().asked_covers(session_id, mode, rev, scope) { return; }
+    let worktree = (mode == ChangeMode::Git).then(|| host.git_worktree(session_id)).flatten();
     let spec = {
         let review = host.review_mut();
         review.asked = Some((session_id.to_owned(), mode, rev, scope));
@@ -222,7 +223,7 @@ fn ensure_session_with_scope(host: &mut dyn ReviewHost, session_id: &str, scope:
             })
             .unwrap_or_default();
         ReviewFetchSpec {
-            session_id: session_id.to_owned(), directory, mode, revision: rev, diff_mode,
+            session_id: session_id.to_owned(), directory, worktree, mode, revision: rev, diff_mode,
             expand_mode, collapsed, active_path, find_query, narrow_open,
         }
     };

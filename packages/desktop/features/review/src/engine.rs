@@ -493,6 +493,10 @@ fn spawn_file_text_fetch(
 ) {
     let server_base = srv.base.clone();
     let dir_key = crate::dir_key(&directory);
+    let directory = host.review_untracked().sessions.get(&sid)
+        .filter(|sr| sr.mode == ChangeMode::Git)
+        .and_then(|_| host.git_worktree(&sid))
+        .unwrap_or(directory);
     let review = host.review_mut();
     review.file_fetch_session = Some(sid.clone());
     review.file_fetch.request(
